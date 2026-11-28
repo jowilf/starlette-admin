@@ -98,6 +98,19 @@ class TestCsrfMiddleware:
         )
         assert response.status_code == 303
 
+    def test_form_field_check_closes_uploaded_files(self, bare_client, uploaded_files):
+        bare_client.get("/admin/item/list")
+        token = bare_client.cookies["starlette_admin_csrftoken"]
+        response = bare_client.post(
+            "/admin/item/create",
+            data={"name": "hello", "csrftoken": token},
+            files={"extra": ("note.txt", b"note", "text/plain")},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        assert uploaded_files
+        assert all(f.file.closed for f in uploaded_files)
+
     def test_csrf_client_helper_passes_automatically(self, client):
         response = client.post(
             "/admin/item/create", data={"name": "hello"}, follow_redirects=False

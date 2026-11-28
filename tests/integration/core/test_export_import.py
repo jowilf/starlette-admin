@@ -601,6 +601,20 @@ class TestImportHappyPath:
         # Verify no new record was written (fixture pre-seeds 3 records)
         assert len(ProductView._db.all()) == 3
 
+    @pytest.mark.parametrize("preview", ["", "?preview=1"])
+    def test_import_closes_uploaded_file(
+        self, client_with_data, uploaded_files, preview
+    ):
+        upload = _csv_upload([["Name", "Price", "Sku"], ["Item", "1.0", "C-001"]])
+        r = client_with_data.post(
+            f"/admin/_api/product/import{preview}",
+            data={"format": "csv"},
+            files={"file": upload},
+        )
+        assert r.status_code == 200
+        assert uploaded_files
+        assert all(f.file.closed for f in uploaded_files)
+
     def test_preview_returns_header_mapping(self, client_with_data):
         upload = _csv_upload([["Name", "Price", "Sku"], ["Item", "1.0", "S-001"]])
         r = client_with_data.post(

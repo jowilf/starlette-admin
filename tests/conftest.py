@@ -103,6 +103,21 @@ def make_upload(
     )
 
 
+@pytest.fixture()
+def uploaded_files(monkeypatch):
+    """Record every `UploadFile` built while the test runs, e.g. by the
+    multipart parser, so the test can check they were closed."""
+    uploads: list[UploadFile] = []
+    original_init = UploadFile.__init__
+
+    def tracking_init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        uploads.append(self)
+
+    monkeypatch.setattr(UploadFile, "__init__", tracking_init)
+    return uploads
+
+
 def make_png(width: int = 10, height: int = 4) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (width, height)).save(buffer, "PNG")
