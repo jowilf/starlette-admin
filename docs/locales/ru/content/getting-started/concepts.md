@@ -219,10 +219,10 @@ class OrderView(ModelView):
     exporters = ["csv", "xlsx"]
 
     def can_export(self, request: Request) -> bool:
-        return request.state.user.is_staff
+        return request.state.admin_user.is_staff
 
     def can_import(self, request: Request) -> bool:
-        return request.state.user.is_admin
+        return request.state.admin_user.is_admin
 ```
 
 ## Гибкое файловое хранилище
