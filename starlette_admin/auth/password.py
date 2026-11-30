@@ -84,7 +84,8 @@ class AuthProvider(BaseAuthProvider):
                 fallback,
             )
             _log.debug(
-                "login page: already authenticated, redirecting to %s",
+                "login page: already authenticated, redirecting to %r from %s",
+                next_url,
                 request.client.host if request.client else "unknown",
             )
             return RedirectResponse(
@@ -162,7 +163,7 @@ class AuthProvider(BaseAuthProvider):
 
     async def render_logout(self, request: Request) -> Response:
         """Call `logout()`, then redirect to the admin index."""
-        user = getattr(request.state, "user", None)
+        user = getattr(request.state, "admin_user", None)
         _log.info(
             "logout initiated: user=%r from %s",
             user,
