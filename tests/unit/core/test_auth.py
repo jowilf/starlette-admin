@@ -1,6 +1,6 @@
 """Unit tests for starlette_admin.auth helpers."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx2 import ASGITransport, AsyncClient
@@ -9,6 +9,7 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 from starlette_admin.auth.base import AdminUser, AuthMiddleware, BaseAuthProvider
+from starlette_admin.events import AdminEvent, AdminEventBus, AfterLoginContext
 from starlette_admin.helpers import safe_redirect_url
 
 
@@ -28,6 +29,57 @@ async def test_emit_after_login_noop_without_events():
     provider = _MinimalAuthProvider()
     assert provider.events is None
     await provider._emit_after_login(MagicMock(spec=Request), AdminUser())
+
+
+@pytest.mark.asyncio
+async def test_emit_after_login_skips_authenticate_without_handlers():
+    """`_emit_after_login` must not call `authenticate()` when no handler is registered."""
+    provider = _MinimalAuthProvider()
+    provider.events = AdminEventBus()
+    with patch.object(
+        provider, "authenticate", new_callable=AsyncMock
+    ) as mock_authenticate:
+        await provider._emit_after_login(MagicMock(spec=Request))
+        mock_authenticate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_emit_after_login_authenticates_and_updates_request_state():
+    """When `AFTER_LOGIN` has handlers, resolve user and sync `request.state` before emit."""
+    alice = AdminUser(username="alice")
+    provider = _MinimalAuthProvider()
+    provider.events = AdminEventBus()
+
+    seen: list[tuple[AdminUser | None, AdminUser | None, bool]] = []
+
+    async def on_login(ctx: AfterLoginContext) -> None:
+        seen.append(
+            (
+                ctx.user,
+                getattr(ctx.request.state, "admin_user", None),
+                ctx.request.state.is_anonymous,
+            )
+        )
+
+    provider.events.on(AdminEvent.AFTER_LOGIN, on_login)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/admin/login",
+        "query_string": b"",
+        "headers": [],
+    }
+    request = Request(scope)
+    request.state.is_anonymous = True
+
+    with patch.object(
+        provider, "authenticate", new_callable=AsyncMock, return_value=alice
+    ) as mock_authenticate:
+        await provider._emit_after_login(request)
+        mock_authenticate.assert_awaited_once_with(request)
+
+    assert seen == [(alice, alice, False)]
 
 
 def test_safe_redirect_url_relative_url():

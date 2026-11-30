@@ -299,6 +299,11 @@ class EventBus:
                 else:
                     self.off(event, cast(EventHandler, item))
 
+    def has_handlers(self, event: AdminEvent | str) -> bool:
+        """Return whether any handler is registered for `event`."""
+        key = event.value if isinstance(event, AdminEvent) else event
+        return bool(self._handlers.get(key))
+
     async def emit(self, ctx: EventContext) -> None:
         """Fire all registered handlers in priority order."""
         key = ctx.event.value if isinstance(ctx.event, AdminEvent) else ctx.event
@@ -405,6 +410,14 @@ class AdminEventBus:
         if handler is not None:
             return _register(handler)
         return _register
+
+    def has_handlers(self, event: AdminEvent | str) -> bool:
+        """Return whether any handler is registered for `event`."""
+        if _is_view_lifecycle(event):
+            return any(p.event == event for p in self._pending_on) or any(
+                bus.has_handlers(event) for bus in self._view_buses.values()
+            )
+        return self._bus.has_handlers(event)
 
     async def emit(self, ctx: EventContext) -> None:
         """Fire handlers registered for an admin-level event (e.g. `AFTER_LOGIN`).
