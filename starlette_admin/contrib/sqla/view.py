@@ -146,21 +146,23 @@ class ModelView(BaseModelView[Mapped[Any]]):
         self.exclude_fields_from_import = (
             normalize_list(self.exclude_fields_from_import) or []
         )
-        _default_list = [
-            field.name
-            for field in self.fields
-            if not isinstance(field, (RelationField, FileField))
-        ]
-        self.searchable_fields = normalize_list(
-            self.searchable_fields
-            if (self.searchable_fields is not None)
-            else _default_list
-        )
-        self.sortable_fields = normalize_list(
-            self.sortable_fields
-            if (self.sortable_fields is not None)
-            else _default_list
-        )
+        if self.searchable_fields is not None:
+            self.searchable_fields = normalize_list(self.searchable_fields)
+        else:
+            self.searchable_fields = [
+                field.name
+                for field in self.fields
+                if not isinstance(field, (RelationField, FileField))
+                and field.searchable
+            ]
+        if self.sortable_fields is not None:
+            self.sortable_fields = normalize_list(self.sortable_fields)
+        else:
+            self.sortable_fields = [
+                field.name
+                for field in self.fields
+                if not isinstance(field, (RelationField, FileField)) and field.orderable
+            ]
         self.fields_default_sort = normalize_list(
             self.fields_default_sort, is_default_sort_list=True
         )

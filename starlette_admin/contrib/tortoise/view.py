@@ -97,15 +97,19 @@ class ModelView(BaseModelView[str]):
             # The PK is not among the declared fields, so fall back to
             # treating its value as a plain string.
             self.pk_field = StringField(self.pk_attr)
-        _default_list = [
-            field.name
-            for field in self.fields
-            if not isinstance(field, (RelationField, FileField))
-        ]
         if self.searchable_fields is None:
-            self.searchable_fields = _default_list
+            self.searchable_fields = [
+                field.name
+                for field in self.fields
+                if not isinstance(field, (RelationField, FileField))
+                and field.searchable
+            ]
         if self.sortable_fields is None:
-            self.sortable_fields = _default_list
+            self.sortable_fields = [
+                field.name
+                for field in self.fields
+                if not isinstance(field, (RelationField, FileField)) and field.orderable
+            ]
         super().__init__()
         _log.info(
             "ModelView for %s registered (key=%r, pk=%s, %d field(s))",

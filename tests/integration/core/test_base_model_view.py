@@ -2,6 +2,7 @@ from unittest.mock import MagicMock
 
 from pydantic import Field
 from starlette_admin import (
+    ComputedField,
     IntegerField,
     RequestAction,
     StringField,
@@ -46,6 +47,38 @@ class TestView:
             "title",
             "content",
         )
+
+    def test_field_level_searchable_and_orderable_defaults(self):
+        class PostViewWithFieldDefaults(TinydbModelView):
+            fields = [
+                IntegerField("id"),
+                StringField("title", orderable=False),
+                TextAreaField("content", searchable=False),
+                ComputedField("summary", getter=lambda req, obj: obj.title),
+            ]
+
+        view_instance = PostViewWithFieldDefaults(Post)
+        assert list(view_instance.searchable_fields or []) == ["id", "title"]
+        assert list(view_instance.sortable_fields or []) == ["id", "content"]
+        assert [f.name for f in view_instance.fields if f.searchable] == ["id", "title"]
+        assert [f.name for f in view_instance.fields if f.orderable] == [
+            "id",
+            "content",
+        ]
+
+        class PostViewExplicitOverride(TinydbModelView):
+            fields = [
+                IntegerField("id"),
+                StringField("title", orderable=False),
+                TextAreaField("content", searchable=False),
+                ComputedField("summary", getter=lambda req, obj: obj.title),
+            ]
+            searchable_fields = ("content",)
+            sortable_fields = ("title",)
+
+        override_view = PostViewExplicitOverride(Post)
+        assert [f.name for f in override_view.fields if f.searchable] == ["content"]
+        assert [f.name for f in override_view.fields if f.orderable] == ["title"]
 
     def test_force_include_pk_in_form(self):
         class PostViewWithPkInForm(TinydbModelView):
