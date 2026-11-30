@@ -10,7 +10,7 @@ from starlette_admin.contrib.tortoise.exceptions import (
     InvalidModelError,
     NotSupportedField,
 )
-from starlette_admin.fields import IntegerField, StringField
+from starlette_admin.fields import ComputedField, IntegerField, StringField
 from tortoise import fields
 from tortoise.models import Model
 
@@ -62,10 +62,20 @@ def test_declared_pk_field_is_reused():
 
 def test_base_field_instances_pass_through():
     class ItemView(ModelView):
-        fields = [StringField("name", label="Custom")]
+        fields = [
+            "id",
+            StringField("name", label="Custom", searchable=False, orderable=False),
+            ComputedField("summary", getter=lambda req, obj: obj.name),
+        ]
 
     view = ItemView(Item)
-    assert view.fields[0].label == "Custom"
+    assert view.fields[1].label == "Custom"
+    assert view.searchable_fields == ["id"]
+    assert view.sortable_fields == ["id"]
+    assert not view.fields[1].searchable
+    assert not view.fields[1].orderable
+    assert not view.fields[2].searchable
+    assert not view.fields[2].orderable
 
 
 def test_unknown_field_name_raises():

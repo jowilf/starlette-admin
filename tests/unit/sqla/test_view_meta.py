@@ -36,6 +36,7 @@ from sqlalchemy.orm import (
 from sqlalchemy_file.exceptions import ValidationError as FileValidationError
 from starlette_admin import (
     BooleanField,
+    ComputedField,
     DateField,
     DateTimeField,
     DecimalField,
@@ -408,3 +409,19 @@ async def test_handle_exception_converts_sqlalchemy_file_validation_error() -> N
     with pytest.raises(FormValidationError) as excinfo:
         await view.handle_exception(MagicMock(), exc)
     assert excinfo.value.errors == {"attachment": "invalid file"}
+
+
+def test_field_level_searchable_and_orderable_preserved() -> None:
+    class CustomUserView(ModelView):
+        fields = [
+            StringField("name", orderable=False),
+            TextAreaField("bio", searchable=False),
+            "document",
+            ComputedField("summary", getter=lambda req, obj: obj.name),
+        ]
+
+    view = CustomUserView(User)
+    assert view.searchable_fields == ["name"]
+    assert view.sortable_fields == ["bio"]
+    assert [f.name for f in view.fields if f.searchable] == ["name"]
+    assert [f.name for f in view.fields if f.orderable] == ["bio"]
