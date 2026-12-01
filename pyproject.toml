@@ -80,7 +80,7 @@ dev = [
     "uvicorn >=0.20.0, <0.55.0",
 ]
 
-lint = ["ty ==0.0.108", "ruff ==0.17.6"]
+lint = ["ty ==0.0.112", "ruff ==0.17.6"]
 
 test = [
     "aiobotocore >=2.5.0",
