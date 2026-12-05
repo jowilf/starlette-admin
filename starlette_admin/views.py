@@ -1875,7 +1875,9 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
         )
         await self.events.emit(ctx)
 
-    async def _emit_after_create_committed(self, request: Request, obj: Any) -> None:
+    async def _emit_after_create_committed(
+        self, request: Request, pk: Any, obj: Any
+    ) -> None:
         """Calls the `after_create_committed` hook, then emits the `AFTER_CREATE_COMMITTED` event on `view.events`."""
         await self.after_create_committed(request, obj)
         ctx = AfterCreateContext(
@@ -1883,7 +1885,7 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
             request=request,
             view_key=not_none(self.key),
             obj=obj,
-            pk=await self.get_pk_value(request, obj),
+            pk=pk,
         )
         await self.events.emit(ctx)
 
@@ -1932,6 +1934,7 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
     async def _emit_after_edit_committed(
         self,
         request: Request,
+        pk: Any,
         obj: Any,
         old_data: dict[str, Any] | None = None,
     ) -> None:
@@ -1941,7 +1944,7 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
             event=AdminEvent.AFTER_EDIT_COMMITTED,
             request=request,
             view_key=not_none(self.key),
-            pk=await self.get_pk_value(request, obj),
+            pk=pk,
             obj=obj,
             old_data=old_data or {},
         )
