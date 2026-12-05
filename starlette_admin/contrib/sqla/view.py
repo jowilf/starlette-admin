@@ -1,4 +1,5 @@
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
+from contextlib import asynccontextmanager
 from typing import Any, ClassVar
 
 import anyio.to_thread
@@ -56,6 +57,24 @@ from starlette_admin.views import BaseModelView
 from starlette_admin.views import InlineModelView as BaseInlineModelView
 
 _log = get_logger(__name__)
+
+
+@asynccontextmanager
+async def _begin_nested_in_thread(session: Session) -> AsyncGenerator[None]:
+    """Same as `with session.begin_nested():` for a sync session, but entering
+    and leaving the savepoint (SAVEPOINT, RELEASE / ROLLBACK TO SAVEPOINT) runs
+    in a worker thread instead of on the event loop."""
+    savepoint = await anyio.to_thread.run_sync(
+        lambda: session.begin_nested().__enter__()
+    )
+    try:
+        yield
+    except BaseException as exc:
+        await anyio.to_thread.run_sync(
+            savepoint.__exit__, type(exc), exc, exc.__traceback__
+        )
+        raise
+    await anyio.to_thread.run_sync(savepoint.__exit__, None, None, None)
 
 
 class ModelView(BaseModelView[Mapped[Any]]):
@@ -589,7 +608,7 @@ class ModelView(BaseModelView[Mapped[Any]]):
                     await session.flush()
                 await session.refresh(obj, self._refresh_attr_names(request))
             else:
-                with session.begin_nested():
+                async with _begin_nested_in_thread(session):
                     obj = await self._populate_obj(request, self.model(), data)
                     await self._emit_before_create(request, data, obj)
                     session.add(obj)
@@ -639,7 +658,7 @@ class ModelView(BaseModelView[Mapped[Any]]):
                     await session.flush()
                 await session.refresh(obj, self._refresh_attr_names(request))
             else:
-                with session.begin_nested():
+                async with _begin_nested_in_thread(session):
                     await self._populate_obj(request, obj, data, True)
                     await self._emit_before_edit(
                         request, data, obj, pk=pk, old_data=old_data
