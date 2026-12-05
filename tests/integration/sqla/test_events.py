@@ -16,8 +16,13 @@ from httpx2 import AsyncClient
 from sqlalchemy import Integer, String, func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.applications import Starlette
 from starlette_admin.contrib.sqla import Admin
@@ -483,6 +488,46 @@ async def test_edit_fires_committed_event(
     assert int(ctx.pk) == pk
     assert ctx.obj.title == "Committed Edit"
     assert ctx.old_data["title"] == "Original"
+
+
+async def test_committed_events_with_expiring_sessionmaker(
+    engine: Engine | AsyncEngine,
+):
+    """A sessionmaker with the default expire_on_commit=True expires `obj` on
+    commit; the committed events still get its pk, without reloading it."""
+    session_maker = (
+        async_sessionmaker(engine)
+        if isinstance(engine, AsyncEngine)
+        else sessionmaker(engine)
+    )
+    admin = Admin(session_maker)
+    admin.add_view(PostView(Post))
+    app = Starlette()
+    admin.mount_to(app)
+
+    collected: list[EventContext] = []
+    admin.events.on(AdminEvent.AFTER_CREATE_COMMITTED, collected.append)
+    admin.events.on(AdminEvent.AFTER_EDIT_COMMITTED, collected.append)
+
+    pk = await _get_pk(engine)
+    async with csrf_async_client(app) as client:
+        resp = await client.post(
+            "/admin/post/create", data={"title": "New"}, follow_redirects=False
+        )
+        assert resp.status_code == 303
+        resp = await client.post(
+            f"/admin/post/edit?pk={pk}",
+            data={"title": "Edited"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+
+    created, edited = collected
+    assert created.event == AdminEvent.AFTER_CREATE_COMMITTED
+    assert created.pk is not None
+    assert int(created.pk) != pk
+    assert edited.event == AdminEvent.AFTER_EDIT_COMMITTED
+    assert int(edited.pk) == pk
 
 
 async def test_committed_event_not_fired_on_validation_error(

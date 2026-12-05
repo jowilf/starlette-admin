@@ -598,9 +598,12 @@ class ModelView(BaseModelView[Mapped[Any]]):
                     session.refresh, obj, self._refresh_attr_names(request)
                 )
             await self._emit_after_create(request, obj)
+            # Read the pk now: with expire_on_commit=True, reading it after the
+            # commit would reload `obj` (MissingGreenlet with an AsyncSession).
+            committed_pk = await self.get_pk_value(request, obj)
             on_commit(
                 request,
-                lambda: self._emit_after_create_committed(request, obj),
+                lambda: self._emit_after_create_committed(request, committed_pk, obj),
             )
             _log.info("Created %s", self.model.__name__)
             return obj
@@ -650,10 +653,12 @@ class ModelView(BaseModelView[Mapped[Any]]):
                     session.refresh, obj, self._refresh_attr_names(request)
                 )
             await self._emit_after_edit(request, obj, pk=pk, old_data=old_data)
+            # See create(): read the pk before the commit can expire `obj`.
+            committed_pk = await self.get_pk_value(request, obj)
             on_commit(
                 request,
                 lambda: self._emit_after_edit_committed(
-                    request, obj, old_data=old_data
+                    request, committed_pk, obj, old_data=old_data
                 ),
             )
             _log.info("Edited %s pk=%r", self.model.__name__, pk)
