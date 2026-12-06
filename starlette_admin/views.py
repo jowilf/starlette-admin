@@ -148,6 +148,10 @@ _ORM_DEFAULT_STR_METHODS: frozenset[tuple[str | None, str]] = frozenset(
 )
 
 
+# The pk of `_emit_after_*_committed` when the caller did not read it.
+_PK_UNKNOWN: Any = object()
+
+
 def _has_custom_str(obj: Any) -> bool:
     """Return `True` if `obj` defines a user-supplied `__str__` method,
     ignoring default implementations inherited from `object` or ORM base classes.
@@ -1875,15 +1879,23 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
         )
         await self.events.emit(ctx)
 
-    async def _emit_after_create_committed(self, request: Request, obj: Any) -> None:
-        """Calls the `after_create_committed` hook, then emits the `AFTER_CREATE_COMMITTED` event on `view.events`."""
+    async def _emit_after_create_committed(
+        self, request: Request, obj: Any, *, pk: Any = _PK_UNKNOWN
+    ) -> None:
+        """Calls the `after_create_committed` hook, then emits the `AFTER_CREATE_COMMITTED` event on `view.events`.
+
+        Pass `pk` when it was read before the commit: after it, reading it
+        may reload an expired `obj`.
+        """
         await self.after_create_committed(request, obj)
+        if pk is _PK_UNKNOWN:
+            pk = await self.get_pk_value(request, obj)
         ctx = AfterCreateContext(
             event=AdminEvent.AFTER_CREATE_COMMITTED,
             request=request,
             view_key=not_none(self.key),
             obj=obj,
-            pk=await self.get_pk_value(request, obj),
+            pk=pk,
         )
         await self.events.emit(ctx)
 
@@ -1934,14 +1946,22 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
         request: Request,
         obj: Any,
         old_data: dict[str, Any] | None = None,
+        *,
+        pk: Any = _PK_UNKNOWN,
     ) -> None:
-        """Calls the `after_edit_committed` hook, then emits the `AFTER_EDIT_COMMITTED` event on `view.events`."""
+        """Calls the `after_edit_committed` hook, then emits the `AFTER_EDIT_COMMITTED` event on `view.events`.
+
+        Pass `pk` when it was read before the commit, as for
+        `_emit_after_create_committed`.
+        """
         await self.after_edit_committed(request, obj)
+        if pk is _PK_UNKNOWN:
+            pk = await self.get_pk_value(request, obj)
         ctx = AfterEditContext(
             event=AdminEvent.AFTER_EDIT_COMMITTED,
             request=request,
             view_key=not_none(self.key),
-            pk=await self.get_pk_value(request, obj),
+            pk=pk,
             obj=obj,
             old_data=old_data or {},
         )
