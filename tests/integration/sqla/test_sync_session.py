@@ -7,12 +7,13 @@ and check that none ran on the event loop's thread.
 
 import threading
 
+import anyio
 from sqlalchemy import Integer, String, create_engine, event, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from sqlalchemy.pool import StaticPool
 from starlette.applications import Starlette
 from starlette_admin.contrib.sqla import Admin
-from starlette_admin.contrib.sqla.view import ModelView
+from starlette_admin.contrib.sqla.view import ModelView, _begin_nested_in_thread
 
 from tests.utils import csrf_async_client
 
@@ -63,3 +64,19 @@ async def test_create_and_edit_run_sql_off_the_event_loop():
     assert on_loop == []
     with Session(engine) as session:
         assert session.execute(select(Note.title)).scalar_one() == "b"
+
+
+async def test_a_cancelled_savepoint_is_still_left():
+    """A request cancelled inside the savepoint still rolls it back, as
+    `with session.begin_nested():` does, although leaving it awaits a thread."""
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        with anyio.CancelScope() as scope:
+            async with _begin_nested_in_thread(session):
+                scope.cancel()
+                await anyio.sleep(0)
+        assert scope.cancelled_caught
+        assert not session.in_nested_transaction()

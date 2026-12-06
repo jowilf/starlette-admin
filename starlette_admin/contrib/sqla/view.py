@@ -67,14 +67,18 @@ async def _begin_nested_in_thread(session: Session) -> AsyncGenerator[None]:
     savepoint = await anyio.to_thread.run_sync(
         lambda: session.begin_nested().__enter__()
     )
+    # Leaving it is shielded: a cancelled request must still release or roll
+    # back the savepoint, as the `with` statement does.
     try:
         yield
     except BaseException as exc:
-        await anyio.to_thread.run_sync(
-            savepoint.__exit__, type(exc), exc, exc.__traceback__
-        )
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(
+                savepoint.__exit__, type(exc), exc, exc.__traceback__
+            )
         raise
-    await anyio.to_thread.run_sync(savepoint.__exit__, None, None, None)
+    with anyio.CancelScope(shield=True):
+        await anyio.to_thread.run_sync(savepoint.__exit__, None, None, None)
 
 
 class ModelView(BaseModelView[Mapped[Any]]):
