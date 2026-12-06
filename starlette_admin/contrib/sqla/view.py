@@ -603,7 +603,9 @@ class ModelView(BaseModelView[Mapped[Any]]):
             committed_pk = await self.get_pk_value(request, obj)
             on_commit(
                 request,
-                lambda: self._emit_after_create_committed(request, committed_pk, obj),
+                lambda: self._emit_after_create_committed(
+                    request, obj, pk=committed_pk
+                ),
             )
             _log.info("Created %s", self.model.__name__)
             return obj
@@ -658,7 +660,7 @@ class ModelView(BaseModelView[Mapped[Any]]):
             on_commit(
                 request,
                 lambda: self._emit_after_edit_committed(
-                    request, committed_pk, obj, old_data=old_data
+                    request, obj, old_data=old_data, pk=committed_pk
                 ),
             )
             _log.info("Edited %s pk=%r", self.model.__name__, pk)

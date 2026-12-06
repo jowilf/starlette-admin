@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 from starlette.applications import Starlette
+from starlette.requests import Request
 from starlette_admin.contrib.sqla import Admin
 from starlette_admin.contrib.sqla.view import ModelView
 from starlette_admin.events import (
@@ -528,6 +529,20 @@ async def test_committed_events_with_expiring_sessionmaker(
     assert int(created.pk) != pk
     assert edited.event == AdminEvent.AFTER_EDIT_COMMITTED
     assert int(edited.pk) == pk
+
+
+async def test_committed_helpers_read_the_pk_when_not_given(admin: Admin):
+    """A custom backend may call the committed helpers without a pk, as the
+    custom-backend guide shows; they then read it from `obj`."""
+    (view,) = admin._model_views
+    collected: list[EventContext] = []
+    admin.events.on(AdminEvent.AFTER_CREATE_COMMITTED, collected.append)
+    admin.events.on(AdminEvent.AFTER_EDIT_COMMITTED, collected.append)
+    request = Request({"type": "http", "state": {}})
+    post = Post(id=7, title="Seven")
+    await view._emit_after_create_committed(request, post)
+    await view._emit_after_edit_committed(request, post, {"title": "Old"})
+    assert [ctx.pk for ctx in collected] == [7, 7]
 
 
 async def test_committed_event_not_fired_on_validation_error(
