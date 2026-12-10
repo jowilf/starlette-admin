@@ -2,8 +2,10 @@
 
 import datetime
 import decimal
+import inspect
 import re
 from decimal import Decimal
+from typing import Any
 from unittest.mock import MagicMock
 
 import arrow
@@ -12,6 +14,7 @@ from starlette.datastructures import FormData
 from starlette_admin import BooleanField, IntegerField, StringField
 from starlette_admin.fields import (
     ArrowField,
+    BaseField,
     CollectionField,
     ComputedField,
     CountryField,
@@ -113,6 +116,17 @@ def test_base_field_input_params_returns_string():
 def test_base_field_input_params_disabled():
     field = StringField("title", disabled=True)
     assert "disabled" in field.input_params()
+
+
+# ── BaseField annotations ────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("field_class", [BaseField, StringField, HasMany, FileField])
+def test_field_annotations_resolve_to_builtin_dict(field_class):
+    """Annotations resolve to the builtin dict despite the BaseField.dict method."""
+    params = inspect.signature(field_class.__init__).parameters
+    assert params["extra"].annotation == dict[str, Any] | None
+    assert inspect.signature(field_class.dict).return_annotation == dict[str, Any]
 
 
 # ── BaseField.getter ─────────────────────────────────────────────────────────
