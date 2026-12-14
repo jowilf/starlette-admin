@@ -1,10 +1,11 @@
 """Unit tests for starlette_admin.base.BaseAdmin."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from markupsafe import Markup
 from starlette.datastructures import State
+from starlette.exceptions import HTTPException
 from starlette_admin import BaseAdmin, StringField
 from starlette_admin.types import RequestAction
 from starlette_admin.views import Link
@@ -77,3 +78,20 @@ class TestRenderFormBody:
         assert "first_name" in config["form_body"]
         assert isinstance(config["widget_additional_css"], list)
         assert isinstance(config["widget_additional_js"], list)
+
+
+@pytest.mark.asyncio
+async def test_save_inline_row_404_when_child_vanished():
+    """Ownership passes but the child no longer exists (delete race)."""
+    admin = BaseAdmin()
+    request = MagicMock()
+    inline = MagicMock()
+    inline.key = "book"
+    inline.authorize_inline_operation = AsyncMock()
+    inline.ensure_child_belongs_to_parent = AsyncMock()
+    inline.find_by_pk = AsyncMock(return_value=None)
+    with pytest.raises(HTTPException) as exc:
+        await admin._save_inline_row(
+            request, inline, {"pk": "1", "data": {}, "delete": False}, object()
+        )
+    assert exc.value.status_code == 404

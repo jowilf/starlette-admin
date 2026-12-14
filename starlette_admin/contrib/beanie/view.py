@@ -18,7 +18,9 @@ from beanie.odm.fields import ExpressionField
 from beanie.odm.operators.find import BaseFindOperator
 from beanie.operators import In, Or, RegEx, Text
 from pydantic import ValidationError
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
+from starlette.status import HTTP_403_FORBIDDEN
 from starlette_admin.contrib.beanie.converters import BeanieModelConverter
 from starlette_admin.contrib.beanie.filters import (
     BeanieFilterRegistry,
@@ -463,6 +465,36 @@ class InlineModelView(BaseInlineModelView[ExpressionField], ModelView):
         if self._fk_is_link():
             return await self.document.find({f"{fk}.$id": parent.id}).to_list()
         return await self.document.find({str(fk): parent.id}).to_list()
+
+    async def ensure_child_belongs_to_parent(
+        self, request: Request, child_pk: Any, parent: Any
+    ) -> None:
+        """Confirm one child PK belongs to the parent with a single query.
+
+        Matches ``find_one({_id=child_pk, fk=parent.id})`` instead of
+        loading every child row. Missing, malformed, and other parents'
+        PKs raise ``403``.
+        """
+        try:
+            child_oid = (
+                child_pk
+                if isinstance(child_pk, PydanticObjectId)
+                else PydanticObjectId(str(child_pk))
+            )
+        except (bson.errors.InvalidId, ValueError, TypeError) as exc:
+            raise HTTPException(HTTP_403_FORBIDDEN) from exc
+        try:
+            fk = self.fk_attr if isinstance(self.fk_attr, str) else self.fk_attr[0]
+            fk = str(fk)
+            if self._fk_is_link():
+                query = {"_id": child_oid, f"{fk}.$id": parent.id}
+            else:
+                query = {"_id": child_oid, fk: parent.id}
+            doc = await self.document.find_one(query)
+        except Exception as exc:
+            raise HTTPException(HTTP_403_FORBIDDEN) from exc
+        if doc is None:
+            raise HTTPException(HTTP_403_FORBIDDEN)
 
     async def build_fk_value(self, request: Request, parent: Any) -> Any:
         """Return the value to store in `fk_attr` for a newly created inline row.
