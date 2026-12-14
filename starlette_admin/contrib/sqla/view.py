@@ -1088,8 +1088,8 @@ class InlineModelView(BaseInlineModelView[Mapped[Any]], ModelView):
             stmt = select(1).select_from(self.model).where(and_(pk_clause, fk_clause))
         except Exception as exc:
             raise HTTPException(HTTP_403_FORBIDDEN) from exc
-        session: Session | AsyncSession = request.state.session
         try:
+            session: Session | AsyncSession = request.state.session
             if isinstance(session, AsyncSession):
                 exists = (await session.execute(stmt)).scalar_one_or_none() is not None
             else:

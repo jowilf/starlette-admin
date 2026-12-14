@@ -316,3 +316,14 @@ async def test_inline_ownership_ok_missing_and_error():
     with pytest.raises(HTTPException) as exc:
         await inline.ensure_child_belongs_to_parent(MagicMock(), "child1", parent)
     assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_composite_fk_is_403():
+    inline = object.__new__(InlineModelView)
+    inline.fk_attr = ("author", "editor")
+    parent = MagicMock()
+    parent.pk = "parent1"
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(MagicMock(), "child1", parent)
+    assert exc.value.status_code == 403

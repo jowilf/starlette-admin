@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import ForeignKey, Integer, String
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from starlette.datastructures import State
 from starlette.exceptions import HTTPException
 from starlette_admin import IntegerField, StringField
 from starlette_admin.contrib.sqla.view import InlineModelView, ModelView
@@ -271,4 +272,14 @@ async def test_ownership_composite_fk_clause_error_is_403():
             "1,1,1",
             _OwnOrder(store_id=1, seq=1),
         )
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_ownership_missing_session_is_403():
+    inline = _own_sqla_inline()
+    request = MagicMock()
+    request.state = State()
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(request, "1", _OwnParent(id=1))
     assert exc.value.status_code == 403

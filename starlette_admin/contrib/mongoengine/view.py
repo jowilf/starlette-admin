@@ -570,9 +570,9 @@ class InlineModelView(BaseInlineModelView[MongoBaseField], ModelView):
         loading every child row. Missing, malformed, and other parents'
         PKs raise ``403``.
         """
-        # Composite fk_attr is unsupported here (see BaseInlineModelView).
-        assert isinstance(self.fk_attr, str)
         try:
+            # Composite fk_attr is unsupported here (see BaseInlineModelView).
+            assert isinstance(self.fk_attr, str)
             exists = (
                 self.document.objects(  # ty: ignore[unresolved-attribute]
                     id=child_pk, **{self.fk_attr: parent.pk}
