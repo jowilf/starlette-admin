@@ -2302,8 +2302,7 @@ class BaseAdmin:
             fk_value = await inline.build_fk_value(request, parent)
             eff_fk = inline._get_fk_attr()
             if isinstance(eff_fk, tuple):
-                if isinstance(fk_value, dict):
-                    data.update(fk_value)
+                data.update(fk_value)
             else:
                 data[eff_fk] = fk_value
             await self._process_file_fields(request, inline, data, obj=existing)

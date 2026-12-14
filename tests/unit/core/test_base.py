@@ -95,3 +95,27 @@ async def test_save_inline_row_404_when_child_vanished():
             request, inline, {"pk": "1", "data": {}, "delete": False}, object()
         )
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_save_inline_row_edit_non_dict_composite_fk_fails_closed():
+    """Composite FK edit mirrors create: a non-dict `build_fk_value`
+    raises instead of silently leaving forged FK fields in `data`."""
+    admin = BaseAdmin()
+    request = MagicMock()
+    inline = MagicMock()
+    inline.key = "line"
+    inline.authorize_inline_operation = AsyncMock()
+    inline.ensure_child_belongs_to_parent = AsyncMock()
+    inline.find_by_pk = AsyncMock(return_value=object())
+    inline._get_fk_attr = MagicMock(return_value=("order_store_id", "order_seq"))
+    inline.build_fk_value = AsyncMock(return_value=1)
+    inline.edit = AsyncMock()
+    row = {
+        "pk": "1,1,1",
+        "data": {"order_store_id": 2, "order_seq": 9, "product": "x"},
+        "delete": False,
+    }
+    with pytest.raises(TypeError):
+        await admin._save_inline_row(request, inline, row, object())
+    inline.edit.assert_not_awaited()
