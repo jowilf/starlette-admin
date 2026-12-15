@@ -89,18 +89,34 @@ def _serialize_sqlalchemy_file_library(
                 # Prefer the thumbnail over the full image on the list page.
                 path = item["thumbnail"]["path"]
             storage, file_id = path.split("/")
+            base = str(
+                request.url_for(
+                    request.app.state.ROUTE_NAME + ":api:file",
+                    storage=storage,
+                    file_id=file_id,
+                )
+            )
             data.append(
                 {
                     "content_type": item["content_type"],
                     "filename": item["filename"],
-                    "url": str(
-                        request.url_for(
-                            request.app.state.ROUTE_NAME + ":api:file",
-                            storage=storage,
-                            file_id=file_id,
-                        )
-                    ),
+                    "url": _signed_file_url(request, storage, file_id, base),
                 }
             )
         return data if is_multiple else data[0]
     raise NotSupportedValue  # pragma: no cover
+
+
+def _signed_file_url(request: Request, storage: str, file_id: str, base: str) -> str:
+    """Append `?expires=&sig=` covering `storage/file_id` (`expires` is epoch seconds)."""
+    from datetime import datetime
+
+    from starlette_admin.storage.signer import signed_params
+
+    expires_at, sig = signed_params(request, f"sqla:{storage}:{file_id}")
+    expires_param = (
+        int(expires_at.timestamp())
+        if isinstance(expires_at, datetime)
+        else int(expires_at)
+    )
+    return f"{base}?expires={expires_param}&sig={sig}"

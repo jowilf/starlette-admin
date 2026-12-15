@@ -4,6 +4,7 @@ from jinja2 import BaseLoader
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import sessionmaker
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import (
@@ -120,10 +121,16 @@ class Admin(BaseAdmin):
 def _serve_file(request: Request) -> Response:
     from libcloud.storage.types import ObjectDoesNotExistError
     from sqlalchemy_file.storage import StorageManager
+    from starlette_admin.storage.signer import require_resource_signature
 
     storage = request.path_params.get("storage")
     file_id = request.path_params.get("file_id")
     _log.debug("Serving file storage=%r file_id=%r", storage, file_id)
+    try:
+        require_resource_signature(request, f"sqla:{storage}:{file_id}")
+    except HTTPException:
+        _log.warning("File serve denied: bad signature storage=%r", storage)
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
     try:
         file = StorageManager.get_file(f"{storage}/{file_id}")
         if file.object.driver.name == "Local Storage":
@@ -133,6 +140,7 @@ def _serve_file(request: Request) -> Response:
                 file.get_cdn_url(),  # type: ignore
                 media_type=file.content_type,
                 filename=file.filename,
+                headers={"Cache-Control": "private, no-store"},
             )
         if file.get_cdn_url() is not None:  # pragma: no cover
             return RedirectResponse(file.get_cdn_url())  # type: ignore
