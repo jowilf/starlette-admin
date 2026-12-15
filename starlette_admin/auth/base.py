@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
 from urllib.parse import urlencode
 
@@ -18,6 +19,23 @@ from starlette_admin.i18n import lazy_gettext as _
 from starlette_admin.logging import get_logger
 
 _log = get_logger(__name__)
+
+
+class _Unset(Enum):
+    TOKEN = 0
+
+
+_UNSET = _Unset.TOKEN
+
+
+def _set_authenticated_user(request: Request, user: Any) -> None:
+    if not isinstance(user, AdminUser):
+        raise TypeError(
+            f"authenticate() must return an AdminUser instance, "
+            f"got {type(user).__name__}"
+        )
+    request.state.admin_user = user
+    request.state.is_anonymous = False
 
 
 def login_not_required(endpoint: Callable[..., Any]) -> Callable[..., Any]:
@@ -85,10 +103,22 @@ class BaseAuthProvider(ABC):
     def get_middleware(self) -> Middleware:
         return Middleware(AuthMiddleware, provider=self)
 
-    async def _emit_after_login(self, request: Request, user: AdminUser | None) -> None:
-        """Emits `AFTER_LOGIN` on the admin's event bus, once login succeeds."""
-        if self.events is None:
+    async def _emit_after_login(
+        self, request: Request, user: AdminUser | _Unset | None = _UNSET
+    ) -> None:
+        """Emits `AFTER_LOGIN` on the admin's event bus, once login succeeds.
+
+        Skips calling `authenticate()` when no `AFTER_LOGIN` handlers are
+        registered. When a user is resolved, updates `request.state.admin_user`
+        and `request.state.is_anonymous` so handlers observe the authenticated
+        state on `ctx.request` as well as `ctx.user`.
+        """
+        if self.events is None or not self.events.has_handlers(AdminEvent.AFTER_LOGIN):
             return
+        if user is _UNSET:
+            user = await self.authenticate(request)
+        if user is not None:
+            _set_authenticated_user(request, user)
         ctx = AfterLoginContext(
             event=AdminEvent.AFTER_LOGIN,
             request=request,
@@ -145,13 +175,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         user = await self.provider.authenticate(request)
 
         if user is not None:
-            if not isinstance(user, AdminUser):
-                raise TypeError(
-                    f"authenticate() must return an AdminUser instance, "
-                    f"got {type(user).__name__}"
-                )
-            request.state.admin_user = user
-            request.state.is_anonymous = False
+            _set_authenticated_user(request, user)
             _log.debug(
                 "auth: authenticated user=%r route=%r %s %s",
                 user,
