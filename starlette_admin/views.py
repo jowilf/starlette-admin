@@ -31,7 +31,11 @@ from starlette.datastructures import QueryParams
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
-from starlette.status import HTTP_303_SEE_OTHER, HTTP_400_BAD_REQUEST
+from starlette.status import (
+    HTTP_303_SEE_OTHER,
+    HTTP_400_BAD_REQUEST,
+    HTTP_403_FORBIDDEN,
+)
 from starlette.templating import Jinja2Templates
 from starlette_admin.actions import ActionSelection, action, link_row_action, row_action
 from starlette_admin.events import (
@@ -3388,3 +3392,81 @@ class InlineModelView(BaseModelView[FieldReferenceT]):
             if isinstance(field, CollectionField):
                 field._propagate_id()
         return ""
+
+    async def authorize_inline_operation(
+        self, request: Request, operation: Literal["create", "edit", "delete"]
+    ) -> None:
+        """Check child view permissions for one inline formset row.
+
+        The parent create/edit path calls this for every backend
+        ([BaseAdmin._save_inline_row][starlette_admin.base.BaseAdmin._save_inline_row]),
+        so all backends apply one policy. Denials raise
+        ``HTTPException(403)``.
+
+        * ``create`` needs [can_create][starlette_admin.views.BaseModelView.can_create].
+        * ``edit`` needs [can_edit][starlette_admin.views.BaseModelView.can_edit].
+        * ``delete`` needs ``allow_delete`` and
+          [can_delete][starlette_admin.views.BaseModelView.can_delete].
+
+        ``is_accessible`` is required for every operation, as on the parent
+        create/edit routes. Permission hooks are sync by contract; a value
+        that is awaitable is awaited so an ``async def`` override still
+        denies correctly.
+        """
+
+        async def _allowed(value: Any) -> bool:
+            if inspect.isawaitable(value):
+                value = await value
+            return bool(value)
+
+        if not await _allowed(self.is_accessible(request)):
+            raise HTTPException(HTTP_403_FORBIDDEN)
+        if operation == "create":
+            if not await _allowed(self.can_create(request)):
+                raise HTTPException(HTTP_403_FORBIDDEN)
+        elif operation == "edit":
+            if not await _allowed(self.can_edit(request)):
+                raise HTTPException(HTTP_403_FORBIDDEN)
+        elif operation == "delete":
+            if not self.allow_delete or not await _allowed(self.can_delete(request)):
+                raise HTTPException(HTTP_403_FORBIDDEN)
+        else:  # pragma: no cover
+            raise HTTPException(HTTP_403_FORBIDDEN)
+
+    async def get_parent_child_pks(self, request: Request, parent: Any) -> set[str]:
+        """Return the submitted-form PK strings of this inline's rows for *parent*.
+
+        Ownership helper for the parent create/edit path: it limits
+        caller-supplied child PKs to the parent under edit. It
+        combines [find_by_parent][starlette_admin.views.InlineModelView.find_by_parent]
+        with [get_pk_value][starlette_admin.views.BaseModelView.get_pk_value],
+        so custom backends are covered without overrides.
+        """
+        children = await self.find_by_parent(request, parent)
+        pks: set[str] = set()
+        for child in children:
+            try:
+                pks.add(str(await self.get_pk_value(request, child)))
+            except Exception:  # pragma: no cover
+                continue
+        return pks
+
+    async def ensure_child_belongs_to_parent(
+        self, request: Request, child_pk: Any, parent: Any
+    ) -> None:
+        """Deny with ``HTTPException(403)`` unless *child_pk* belongs to *parent*.
+
+        Generic fallback built on
+        [get_parent_child_pks][starlette_admin.views.InlineModelView.get_parent_child_pks].
+        ORM backends replace it with one
+        ``WHERE pk = child_pk AND fk = parent_fk`` query. Missing PKs,
+        PKs of other parents' rows, and backend errors all raise ``403``.
+        """
+        try:
+            parent_child_pks = await self.get_parent_child_pks(request, parent)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(HTTP_403_FORBIDDEN) from exc
+        if str(child_pk) not in parent_child_pks:
+            raise HTTPException(HTTP_403_FORBIDDEN)
