@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import mongoengine as me
 import pytest
+from starlette.exceptions import HTTPException
 from starlette_admin import (
     BooleanField,
     DateField,
@@ -288,3 +289,41 @@ def test_inline_detect_fk_multiple_reference_fields():
 
     with pytest.raises(ValueError, match="cannot auto-detect fk_attr"):
         _Inline(parent_view=_ParentView(MeParent))
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_ok_missing_and_error():
+    inline = object.__new__(InlineModelView)
+    inline.fk_attr = "author"
+
+    parent = MagicMock()
+    parent.pk = "parent1"
+
+    qs_ok = MagicMock()
+    qs_ok.first.return_value = MagicMock()
+    inline.document = MagicMock()
+    inline.document.objects.return_value = qs_ok
+    await inline.ensure_child_belongs_to_parent(MagicMock(), "child1", parent)
+
+    qs_missing = MagicMock()
+    qs_missing.first.return_value = None
+    inline.document.objects.return_value = qs_missing
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(MagicMock(), "child2", parent)
+    assert exc.value.status_code == 403
+
+    inline.document.objects.side_effect = RuntimeError("db down")
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(MagicMock(), "child1", parent)
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_composite_fk_is_403():
+    inline = object.__new__(InlineModelView)
+    inline.fk_attr = ("author", "editor")
+    parent = MagicMock()
+    parent.pk = "parent1"
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(MagicMock(), "child1", parent)
+    assert exc.value.status_code == 403
