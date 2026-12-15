@@ -5,6 +5,7 @@ import pytest
 from beanie import Document, Link, PydanticObjectId
 from beanie.odm.settings.document import DocumentSettings
 from bson import DBRef
+from starlette.exceptions import HTTPException
 from starlette_admin.contrib.beanie.fields import BeanieObjectIdField
 from starlette_admin.contrib.beanie.view import (
     InlineModelView,
@@ -241,3 +242,53 @@ async def test_edit_skips_replace_when_unchanged():
             {"name": "changed", "color": "red", "post": str(oid), "tags": [str(oid)]},
         )
     mock_replace.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_malformed_oid_is_403():
+    inline = object.__new__(InlineModelView)
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(
+            MagicMock(), "not-an-objectid", MagicMock()
+        )
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_link_and_plain_ok_and_missing():
+    parent = MagicMock()
+    parent.id = MagicMock()
+
+    link_inline = object.__new__(InlineModelView)
+    link_inline.fk_attr = "post"
+    link_inline._fk_is_link = MagicMock(return_value=True)
+    link_inline.document = MagicMock()
+    link_inline.document.find_one = AsyncMock(return_value=MagicMock())
+    await link_inline.ensure_child_belongs_to_parent(
+        MagicMock(), "507f1f77bcf86cd799439011", parent
+    )
+
+    plain_inline = object.__new__(InlineModelView)
+    plain_inline.fk_attr = "parent_id"
+    plain_inline._fk_is_link = MagicMock(return_value=False)
+    plain_inline.document = MagicMock()
+    plain_inline.document.find_one = AsyncMock(return_value=None)
+    with pytest.raises(HTTPException) as exc:
+        await plain_inline.ensure_child_belongs_to_parent(
+            MagicMock(), "507f1f77bcf86cd799439011", parent
+        )
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_find_error_is_403():
+    inline = object.__new__(InlineModelView)
+    inline.fk_attr = "parent_id"
+    inline._fk_is_link = MagicMock(return_value=False)
+    inline.document = MagicMock()
+    inline.document.find_one = AsyncMock(side_effect=RuntimeError("db down"))
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(
+            MagicMock(), "507f1f77bcf86cd799439011", MagicMock()
+        )
+    assert exc.value.status_code == 403
