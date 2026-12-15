@@ -61,7 +61,7 @@ def storage_and_client(tmp_path: Path):
 
     ArticleView._db.truncate()
     app = Starlette()
-    admin = BaseAdmin()
+    admin = BaseAdmin(secret_key="test-secret")
     admin.add_view(ArticleView(Article))
     admin.mount_to(app)
     client = CsrfTestClient(
@@ -199,7 +199,7 @@ def test_list_falls_back_to_full_image_without_thumbnail(storage_and_client):
     list_r = client.get("/admin/article/list")
     assert list_r.status_code == 200
     assert (
-        f"background-image: url('http://testserver/admin/_files/{storage.name}/{key}')"
+        f"background-image: url('http://testserver/admin/_files/{storage.name}/{key}?expires="
         in list_r.text
     )
 
@@ -223,7 +223,7 @@ def test_list_prefers_thumbnail_url_when_present(storage_and_client, tmp_path):
         list_r = client.get("/admin/article/list")
         assert list_r.status_code == 200
         assert (
-            f"background-image: url('http://testserver/admin/_files/{storage.name}/{thumbnail_key}')"
+            f"background-image: url('http://testserver/admin/_files/{storage.name}/{thumbnail_key}?expires="
             in list_r.text
         )
     finally:
@@ -363,6 +363,17 @@ def test_row_delete_removes_record(storage_and_client, tmp_path):
 
 
 def test_file_serving_route(storage_and_client, tmp_path):
+    import re
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import MagicMock
+
+    from starlette_admin.storage.signer import sign
+
+    def _req():
+        mock = MagicMock()
+        mock.app.state.ADMIN_SECRET_KEY = "test-secret"
+        return mock
+
     storage, client = storage_and_client
     png = make_png()
     client.post(
@@ -373,14 +384,63 @@ def test_file_serving_route(storage_and_client, tmp_path):
     )
     key = ArticleView._get(1).cover["key"]
 
+    # Unsigned requests are rejected with 403.
     r = client.get(f"/admin/_files/{storage.name}/{key}")
+    assert r.status_code == 403
+
+    # The list page generates a signed URL; it must serve.
+    list_r = client.get("/admin/article/list")
+    assert list_r.status_code == 200
+    m = re.search(
+        rf"/admin/_files/{re.escape(storage.name)}/{re.escape(key)}\?expires=(\d+)(?:&|&amp;)sig=([0-9a-f]+)",
+        list_r.text,
+    )
+    assert m is not None, "signed file URL not found in list HTML"
+    r = client.get(m.group(0).replace("&amp;", "&"))
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("image/")
 
+    # Tampered signature is rejected.
+    expires_at = datetime.now(UTC) + timedelta(seconds=3600)
+    bad = sign(_req(), storage.name, key, expires_at)
+    expires_param = int(expires_at.timestamp())
+    r = client.get(
+        f"/admin/_files/{storage.name}/{key}?expires={expires_param}&sig={bad[:-1]}{'0' if bad[-1] != '0' else '1'}"
+    )
+    assert r.status_code == 403
+
+    # Expired signature is rejected.
+    expired_at = datetime.now(UTC) + timedelta(seconds=-10)
+    sig = sign(_req(), storage.name, key, expired_at)
+    r = client.get(
+        f"/admin/_files/{storage.name}/{key}"
+        f"?expires={int(expired_at.timestamp())}&sig={sig}"
+    )
+    assert r.status_code == 403
+
 
 def test_file_serving_unknown_key_returns_404(storage_and_client):
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import MagicMock
+
+    from starlette_admin.storage.signer import sign
+
+    def _req():
+        mock = MagicMock()
+        mock.app.state.ADMIN_SECRET_KEY = "test-secret"
+        return mock
+
     storage, client = storage_and_client
+    # Unsigned -> 403 (denied before existence check, avoids oracle).
     r = client.get(f"/admin/_files/{storage.name}/does-not-exist.txt")
+    assert r.status_code == 403
+    # Valid signature for a missing key -> 404.
+    expires_at = datetime.now(UTC) + timedelta(seconds=3600)
+    sig = sign(_req(), storage.name, "does-not-exist.txt", expires_at)
+    r = client.get(
+        f"/admin/_files/{storage.name}/does-not-exist.txt"
+        f"?expires={int(expires_at.timestamp())}&sig={sig}"
+    )
     assert r.status_code == 404
 
 
@@ -392,8 +452,9 @@ def test_file_serving_unknown_storage_returns_404(storage_and_client):
 
 def test_file_serving_path_traversal_rejected(storage_and_client):
     storage, client = storage_and_client
+    # No signature -> denied before traversal handling.
     r = client.get(f"/admin/_files/{storage.name}/../../etc/passwd")
-    assert r.status_code == 404
+    assert r.status_code in (403, 404)
 
 
 # ── no-storage fallback (legacy behavior) ────────────────────────────────────
