@@ -214,8 +214,8 @@ class PostView(ModelView):
     fields_default_sort = [("created_at", True)]  # Sort newest first
 ```
 
-* **`searchable_fields`**: Turns on the filter builder and the global search box. Global search runs a full-text query against these fields.
-* **`sortable_fields`**: Restricts which column headers users can sort by. A sort query for another field, passed through URL parameters, is ignored.
+* **`searchable_fields`**: Turns on the filter builder and the global search box. Global search runs a full-text query against these fields. When left unset, each field's `searchable` attribute is respected.
+* **`sortable_fields`**: Restricts which column headers users can sort by. A sort query for another field, passed through URL parameters, is ignored. When left unset, each field's `orderable` attribute is respected.
 * **`fields_default_sort`**: Sets the initial table state. Pass a bare string to sort ascending, a tuple with `True` to sort descending, or a tuple with `False` to sort ascending explicitly. Chain several items for a multi-column sort.
 
 #### Pagination and UI controls
