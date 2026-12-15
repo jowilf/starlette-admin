@@ -1,10 +1,11 @@
 """Unit tests for starlette_admin.base.BaseAdmin."""
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from markupsafe import Markup
 from starlette.datastructures import State
+from starlette.exceptions import HTTPException
 from starlette_admin import BaseAdmin, StringField
 from starlette_admin.types import RequestAction
 from starlette_admin.views import Link
@@ -77,3 +78,44 @@ class TestRenderFormBody:
         assert "first_name" in config["form_body"]
         assert isinstance(config["widget_additional_css"], list)
         assert isinstance(config["widget_additional_js"], list)
+
+
+@pytest.mark.asyncio
+async def test_save_inline_row_404_when_child_vanished():
+    """Ownership passes but the child no longer exists (delete race)."""
+    admin = BaseAdmin()
+    request = MagicMock()
+    inline = MagicMock()
+    inline.key = "book"
+    inline.authorize_inline_operation = AsyncMock()
+    inline.ensure_child_belongs_to_parent = AsyncMock()
+    inline.find_by_pk = AsyncMock(return_value=None)
+    with pytest.raises(HTTPException) as exc:
+        await admin._save_inline_row(
+            request, inline, {"pk": "1", "data": {}, "delete": False}, object()
+        )
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_save_inline_row_edit_non_dict_composite_fk_fails_closed():
+    """Composite FK edit mirrors create: a non-dict `build_fk_value`
+    raises instead of silently leaving forged FK fields in `data`."""
+    admin = BaseAdmin()
+    request = MagicMock()
+    inline = MagicMock()
+    inline.key = "line"
+    inline.authorize_inline_operation = AsyncMock()
+    inline.ensure_child_belongs_to_parent = AsyncMock()
+    inline.find_by_pk = AsyncMock(return_value=object())
+    inline._get_fk_attr = MagicMock(return_value=("order_store_id", "order_seq"))
+    inline.build_fk_value = AsyncMock(return_value=1)
+    inline.edit = AsyncMock()
+    row = {
+        "pk": "1,1,1",
+        "data": {"order_store_id": 2, "order_seq": 9, "product": "x"},
+        "delete": False,
+    }
+    with pytest.raises(TypeError):
+        await admin._save_inline_row(request, inline, row, object())
+    inline.edit.assert_not_awaited()
