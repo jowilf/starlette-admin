@@ -10,6 +10,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## \[1.0.5\] - 2026-12-15
+
+### Security
+
+- Sign file-serving URLs with expiring signatures by [@jowilf](https://github.com/jowilf)
+  in [#974](https://github.com/jowilf/starlette-admin/pull/974).
+  `LocalStorage` now generates signed `?expires=<ts>&sig=<hmac>` URLs
+  (5 minutes by default; set `expires` to change the lifetime, or
+  `public=True` for permanent unsigned URLs), and the GridFS and
+  sqlalchemy-file file routes use the same scheme.
+  Fixes [GHSA-3j99-vx29-qgmx](https://github.com/jowilf/starlette-admin/security/advisories/GHSA-3j99-vx29-qgmx).
+
+- Enforce inline row permissions and ownership by [@jowilf](https://github.com/jowilf)
+  in [#975](https://github.com/jowilf/starlette-admin/pull/975).
+  Every inline formset row is now checked against the child view's
+  permissions (`is_accessible`, plus `can_create`/`can_edit`/`can_delete` as
+  appropriate) and verified to belong to the parent being edited, before the
+  parent changes and again at save time.
+  Fixes [GHSA-fm7h-6rv3-2hxp](https://github.com/jowilf/starlette-admin/security/advisories/GHSA-fm7h-6rv3-2hxp).
+
 ## \[1.0.4\] - 2026-11-22
 
 ### Added

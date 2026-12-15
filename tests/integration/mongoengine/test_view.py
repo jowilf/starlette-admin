@@ -146,7 +146,7 @@ class TestMongoBasic:
             == "/admin/api/file/db/col/pk"
         )
         response = client.get("/admin/api/file/default/fs/62fe037d39e3b3fc593094b3")
-        assert response.status_code == 404
+        assert response.status_code == 403
 
     def test_list(self, client):
         response = client.get("/admin/product/list")
@@ -316,7 +316,7 @@ class TestMongoBasic:
             == 0
         )
 
-    def test_with_image(self, client, fake_image, fake_image_content):
+    def test_with_image(self, admin, client, fake_image, fake_image_content):
         response = client.post(
             "/admin/product/create",
             data={
@@ -338,18 +338,31 @@ class TestMongoBasic:
         assert product.image.thumbnail_id is not None
 
         # Test the Serve file API.
+        from unittest.mock import MagicMock
+
+        from starlette_admin.storage.signer import signed_params
+
         url = (
             f"/admin/api/file/{product.image.db_alias}"
             f"/{product.image.collection_name}/{product.image.grid_id}"
         )
         response = client.get(url)
+        assert response.status_code == 403
+        _req = MagicMock()
+        _req.app.state.ADMIN_SECRET_KEY = admin.secret_key
+        expires_at, sig = signed_params(
+            _req,
+            f"mongo:{product.image.db_alias}/{product.image.collection_name}"
+            f":{product.image.grid_id}",
+        )
+        response = client.get(f"{url}?expires={int(expires_at.timestamp())}&sig={sig}")
         assert response.status_code == 200
 
         # Test that the detail page renders the image.
         response = client.get(f"/admin/product/detail?pk={product.id}")
         assert response.status_code == 200
         assert (
-            f'src="http://testserver/admin/api/file/default/images/{product.image.grid_id}"'
+            f'src="http://testserver/admin/api/file/default/images/{product.image.grid_id}?expires='
             in response.text
         )
 
@@ -357,7 +370,7 @@ class TestMongoBasic:
         response = client.get("/admin/product/list")
         assert response.status_code == 200
         assert (
-            f"http://testserver/admin/api/file/default/images/{product.image.thumbnail_id}"
+            f"http://testserver/admin/api/file/default/images/{product.image.thumbnail_id}?expires="
             in response.text
         )
 
