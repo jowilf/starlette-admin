@@ -14,8 +14,10 @@ from sqlalchemy.orm import (
     joinedload,
 )
 from sqlalchemy.sql import Select
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.status import HTTP_403_FORBIDDEN
 from starlette_admin import BaseField, HasMany
 from starlette_admin.actions import ActionSelection
 from starlette_admin.contrib.sqla.converters import (
@@ -1037,3 +1039,64 @@ class InlineModelView(BaseInlineModelView[Mapped[Any]], ModelView):
             )
         _log.debug("find_by_parent %s → %d row(s)", self.model.__name__, len(rows))
         return rows
+
+    def _pk_clause_for_child_pk(self, child_pk: Any) -> Any:
+        """Build the ``WHERE pk = child_pk`` clause, as in `find_by_pk`."""
+        if isinstance(self._pk_column, tuple):
+            assert isinstance(self._pk_coerce, tuple)
+            parts = iterdecode(str(child_pk))
+            if len(parts) != len(self._pk_column):
+                raise ValueError("bad composite pk")
+            return and_(
+                *(
+                    (
+                        _col == _coerce(_val)
+                        if _coerce is not bool
+                        else _col == (_val == "True")
+                    )
+                    for _col, _coerce, _val in zip(
+                        self._pk_column, self._pk_coerce, parts
+                    )
+                )
+            )
+        assert not isinstance(self._pk_coerce, tuple)
+        return self._pk_column == self._pk_coerce(str(child_pk))
+
+    async def ensure_child_belongs_to_parent(
+        self, request: Request, child_pk: Any, parent: Any
+    ) -> None:
+        """Confirm one child PK belongs to the parent with a single query.
+
+        Runs ``SELECT 1 WHERE pk = child_pk AND fk = parent_fk`` instead of
+        loading every child row. Missing, malformed, and other parents'
+        PKs raise ``403``.
+        """
+        try:
+            pk_clause = self._pk_clause_for_child_pk(child_pk)
+            fk_attr = self._get_fk_attr()
+            if isinstance(fk_attr, tuple):
+                fk_clause = and_(
+                    *(
+                        getattr(self.model, child_attr) == getattr(parent, parent_attr)
+                        for child_attr, parent_attr in self._build_fk_parent_map().items()
+                    )
+                )
+            else:
+                assert self.parent_view is not None
+                parent_pk = await self.parent_view.get_pk_value(request, parent)
+                fk_clause = getattr(self.model, fk_attr) == parent_pk
+            stmt = select(1).select_from(self.model).where(and_(pk_clause, fk_clause))
+        except Exception as exc:
+            raise HTTPException(HTTP_403_FORBIDDEN) from exc
+        try:
+            session: Session | AsyncSession = request.state.session
+            if isinstance(session, AsyncSession):
+                exists = (await session.execute(stmt)).scalar_one_or_none() is not None
+            else:
+                exists = (
+                    await anyio.to_thread.run_sync(session.execute, stmt)
+                ).scalar_one_or_none() is not None
+        except Exception as exc:
+            raise HTTPException(HTTP_403_FORBIDDEN) from exc
+        if not exists:
+            raise HTTPException(HTTP_403_FORBIDDEN)

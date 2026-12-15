@@ -72,16 +72,34 @@ def _serialize_file_field(
         gridout = value.get()
         gridout.open()
         content_type = gridout._file.get("contentType") or "application/octet-stream"
+        base = str(
+            request.url_for(
+                request.app.state.ROUTE_NAME + ":api:file",
+                db=value.db_alias,
+                col=value.collection_name,
+                pk=id,
+            )
+        )
         return {
             "filename": getattr(value, "filename", "unnamed"),
             "content_type": content_type,
-            "url": str(
-                request.url_for(
-                    request.app.state.ROUTE_NAME + ":api:file",
-                    db=value.db_alias,
-                    col=value.collection_name,
-                    pk=id,
-                )
+            "url": _signed_file_url(
+                request, value.db_alias, value.collection_name, id, base
             ),
         }
     return None
+
+
+def _signed_file_url(request: Request, db: str, col: str, pk: Any, base: str) -> str:
+    """Append `?expires=&sig=` covering `db/col/pk` (`expires` is epoch seconds)."""
+    from datetime import datetime
+
+    from starlette_admin.storage.signer import signed_params
+
+    expires_at, sig = signed_params(request, f"mongo:{db}/{col}:{pk}")
+    expires_param = (
+        int(expires_at.timestamp())
+        if isinstance(expires_at, datetime)
+        else int(expires_at)
+    )
+    return f"{base}?expires={expires_param}&sig={sig}"

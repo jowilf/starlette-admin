@@ -281,16 +281,38 @@ async def client(app):
 async def test_file_serving_api(
     admin: Admin, app: Starlette, client: AsyncClient, session
 ):
+    from unittest.mock import MagicMock
+
+    from starlette_admin.storage.signer import signed_params
+
+    def _req():
+        mock = MagicMock()
+        mock.app.state.ADMIN_SECRET_KEY = admin.secret_key
+        return mock
+
     assert len(admin._views) == 2
     assert (
         app.url_path_for("admin:api:file", storage="test", file_id="test_id")
         == "/admin/_api/file/test/test_id"
     )
+    # Unsigned requests are rejected before the backend lookup.
     response = await client.get("/admin/_api/file/test/test_id")
+    assert response.status_code == 403
+    # A valid signature for a missing file surfaces as 404.
+    expires_at, sig = signed_params(_req(), "sqla:test:test_id")
+    response = await client.get(
+        f"/admin/_api/file/test/test_id?expires={int(expires_at.timestamp())}&sig={sig}"
+    )
     assert response.status_code == 404
     result = await session.execute(select(Product).where(Product.id == 1))
     path = result.scalar_one().image.path
+    storage, file_id = path.split("/")
+    expires_at, sig = signed_params(_req(), f"sqla:{storage}:{file_id}")
     response = await client.get(f"/admin/_api/file/{path}")
+    assert response.status_code == 403
+    response = await client.get(
+        f"/admin/_api/file/{path}?expires={int(expires_at.timestamp())}&sig={sig}"
+    )
     assert response.status_code == 200
 
 
@@ -429,7 +451,9 @@ async def test_delete(client: AsyncClient, session):
     assert result.scalars().unique().all()[0] == 0
 
 
-async def test_create_with_image(client: AsyncClient, session, fake_image):
+async def test_create_with_image(
+    admin: Admin, client: AsyncClient, session, fake_image
+):
     fake_image.seek(0)
     response = await client.post(
         "/admin/product/create",
@@ -450,7 +474,18 @@ async def test_create_with_image(client: AsyncClient, session, fake_image):
     )
     product = result.scalar_one()
     assert product.image.filename == "image.png"
-    response = await client.get(f"/admin/_api/file/{product.image.path}")
+    from unittest.mock import MagicMock
+
+    from starlette_admin.storage.signer import signed_params
+
+    _req = MagicMock()
+    _req.app.state.ADMIN_SECRET_KEY = admin.secret_key
+    storage, file_id = product.image.path.split("/")
+    expires_at, sig = signed_params(_req, f"sqla:{storage}:{file_id}")
+    response = await client.get(
+        f"/admin/_api/file/{product.image.path}"
+        f"?expires={int(expires_at.timestamp())}&sig={sig}"
+    )
     assert response.status_code == 200
 
 

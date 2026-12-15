@@ -1,7 +1,9 @@
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
+from starlette.status import HTTP_403_FORBIDDEN
 from starlette_admin.contrib.tortoise.converters import (
     BaseTortoiseModelConverter,
     ModelConverter,
@@ -508,6 +510,34 @@ class InlineModelView(BaseInlineModelView[str], ModelView):
         parent_pk = await not_none(self.parent_view).get_pk_value(request, parent)
         stmt = self.model.filter(**{str(self.fk_attr): parent_pk})
         return await stmt.prefetch_related(*self._prefetch_names(request))
+
+    async def ensure_child_belongs_to_parent(
+        self, request: Request, child_pk: Any, parent: Any
+    ) -> None:
+        """Confirm one child PK belongs to the parent with a single query.
+
+        Runs ``filter(pk=child_pk, fk=parent_pk).exists()`` instead of
+        loading every child row. Missing, malformed, and other parents'
+        PKs raise ``403``.
+        """
+        try:
+            coerced = self._coerce_pk(child_pk)
+            if coerced is None:
+                raise HTTPException(HTTP_403_FORBIDDEN)
+            assert self.parent_view is not None
+            parent_pk = await self.parent_view.get_pk_value(request, parent)
+            exists = await self.model.filter(
+                **{
+                    not_none(self.pk_attr): coerced,
+                    str(self._get_fk_attr()): parent_pk,
+                }
+            ).exists()
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(HTTP_403_FORBIDDEN) from exc
+        if not exists:
+            raise HTTPException(HTTP_403_FORBIDDEN)
 
     async def _arrange_data(
         self,

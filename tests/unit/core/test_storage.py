@@ -27,9 +27,10 @@ def make_jpeg(width: int = 10, height: int = 4) -> bytes:
     return buffer.getvalue()
 
 
-def _make_request() -> MagicMock:
+def _make_request(secret: str = "test-secret") -> MagicMock:
     mock = MagicMock()
     mock.app.state.ROUTE_NAME = "admin"
+    mock.app.state.ADMIN_SECRET_KEY = secret
     mock.url_for.side_effect = lambda name, **params: (
         f"http://testserver/{name}/{params['storage']}/{params['path']}"
     )
@@ -202,10 +203,24 @@ async def test_storage_url_contains_key(storage):
 
 
 async def test_storage_serve_returns_response(storage):
+    from datetime import timedelta
+
     from starlette.responses import Response
+    from starlette_admin.storage.local import LocalStorage
+    from starlette_admin.storage.signer import sign
 
     info = await storage.save(make_upload(b"data", "serve.txt"), "serve.txt")
-    resp = await storage.serve(_make_request(), info.key)
+    if isinstance(storage, LocalStorage) and not storage.public:
+        req = _make_request()
+        expires_at = datetime.now(UTC) + timedelta(seconds=3600)
+        sig = sign(req, storage.name, info.key, expires_at)
+        req.query_params = {
+            "expires": str(int(expires_at.timestamp())),
+            "sig": sig,
+        }
+        resp = await storage.serve(req, info.key)
+    else:
+        resp = await storage.serve(_make_request(), info.key)
     assert isinstance(resp, Response)
 
 
@@ -375,7 +390,10 @@ async def test_serialize_value_refreshes_url(tmp_path):
     info = await storage.save(make_upload(), "a.txt")
     field = FileField("doc", storage=storage)
     value = await field.serialize_value(_make_request(), info.to_dict())
-    assert value["url"] == "http://testserver/admin:file/serialize-test/a.txt"
+    assert value["url"].startswith(
+        "http://testserver/admin:file/serialize-test/a.txt?expires="
+    )
+    assert "&sig=" in value["url"]
 
 
 async def test_serialize_value_multiple(tmp_path):
@@ -383,9 +401,12 @@ async def test_serialize_value_multiple(tmp_path):
     info = await storage.save(make_upload(), "a.txt")
     field = FileField("doc", storage=storage, multiple=True)
     values = await field.serialize_value(_make_request(), [info, info.to_dict()])
-    assert [v["url"] for v in values] == [
-        "http://testserver/admin:file/serialize-multi-test/a.txt"
-    ] * 2
+    assert len(values) == 2
+    for v in values:
+        assert v["url"].startswith(
+            "http://testserver/admin:file/serialize-multi-test/a.txt?expires="
+        )
+        assert "&sig=" in v["url"]
 
 
 async def test_serialize_value_exposes_thumbnail_url(tmp_path):
@@ -398,10 +419,10 @@ async def test_serialize_value_exposes_thumbnail_url(tmp_path):
         "thumbnail": {"key": thumb_info.key, "width": 5, "height": 5},
     }
     value = await field.serialize_value(_make_request(), stored)
-    assert (
-        value["thumbnail_url"]
-        == f"http://testserver/admin:file/serialize-thumb-test/{thumb_info.key}"
+    assert value["thumbnail_url"].startswith(
+        f"http://testserver/admin:file/serialize-thumb-test/{thumb_info.key}?expires="
     )
+    assert "&sig=" in value["thumbnail_url"]
 
 
 async def test_serialize_value_without_thumbnail_has_no_thumbnail_url(tmp_path):
@@ -603,10 +624,207 @@ async def test_local_storage_read_raises_file_not_found(tmp_path):
         await storage.read("nonexistent/path.txt")
 
 
-# ── BaseAdmin._storable_file_value ────────────────────────────────────────────
+# ── LocalStorage signed URLs ────────────────────────────────────────────────
 
 
-def test_storable_file_value_shapes():
+def _signed_request(key_secret="test-secret", storage_name="s", key="a.txt"):
+    from datetime import timedelta
+
+    from starlette_admin.storage.signer import sign
+
+    req = _make_request(key_secret)
+    expires_at = datetime.now(UTC) + timedelta(seconds=3600)
+    sig = sign(req, storage_name, key, expires_at)
+    req.query_params = {
+        "expires": str(int(expires_at.timestamp())),
+        "sig": sig,
+    }
+    return req, expires_at, sig
+
+
+async def test_local_private_url_is_signed(tmp_path):
+    storage = LocalStorage(base_dir=tmp_path, name="sign-url-test")
+    assert storage.public is False
+    info = await storage.save(make_upload(), "a.txt")
+    url = await storage.url(_make_request(), info.key)
+    assert "?expires=" in url and "&sig=" in url
+
+
+async def test_local_public_url_is_unsigned(tmp_path):
+    storage = LocalStorage(base_dir=tmp_path, name="pub-url-test", public=True)
+    info = await storage.save(make_upload(), "a.txt")
+    url = await storage.url(_make_request(), info.key)
+    assert url == f"http://testserver/admin:file/pub-url-test/{info.key}"
+
+
+async def test_local_private_serve_rejects_unsigned(tmp_path):
+    storage = LocalStorage(base_dir=tmp_path, name="deny-unsigned-test")
+    info = await storage.save(make_upload(b"x"), "a.txt")
+    req = _make_request()
+    req.query_params = {}
+    with pytest.raises(HTTPException) as exc:
+        await storage.serve(req, info.key)
+    assert exc.value.status_code == 403
+
+
+async def test_local_private_serve_accepts_valid_signature(tmp_path):
+    storage = LocalStorage(base_dir=tmp_path, name="allow-signed-test")
+    info = await storage.save(make_upload(b"x"), "a.txt")
+    req, _, _ = _signed_request("test-secret", storage.name, info.key)
+    resp = await storage.serve(req, info.key)
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == "private, no-store"
+
+
+async def test_local_private_serve_rejects_tampered_and_expired(tmp_path):
+    from datetime import timedelta
+
+    from starlette_admin.storage.signer import sign
+
+    storage = LocalStorage(base_dir=tmp_path, name="deny-tampered-test")
+    info = await storage.save(make_upload(b"x"), "a.txt")
+    req, expires_at, sig = _signed_request("test-secret", storage.name, info.key)
+    req.query_params = {
+        "expires": str(int(expires_at.timestamp())),
+        "sig": sig[:-1] + ("0" if sig[-1] != "0" else "1"),
+    }
+    with pytest.raises(HTTPException) as exc:
+        await storage.serve(req, info.key)
+    assert exc.value.status_code == 403
+    expired_at = datetime.now(UTC) + timedelta(seconds=-10)
+    req.query_params = {
+        "expires": str(int(expired_at.timestamp())),
+        "sig": sign(req, storage.name, info.key, expired_at),
+    }
+    with pytest.raises(HTTPException) as exc:
+        await storage.serve(req, info.key)
+    assert exc.value.status_code == 403
+
+
+async def test_local_public_serve_skips_verification(tmp_path):
+    storage = LocalStorage(base_dir=tmp_path, name="pub-serve-test", public=True)
+    info = await storage.save(make_upload(b"x"), "a.txt")
+    req = _make_request()
+    req.query_params = {}
+    resp = await storage.serve(req, info.key)
+    assert resp.status_code == 200
+
+
+# ── signer.sign_resource (mongo/sqla file routes) ─────────────────────────────
+
+
+def test_sign_resource_roundtrip():
+    from datetime import timedelta
+
+    from starlette_admin.storage.signer import (
+        signed_params,
+        verify_resource,
+    )
+
+    req = _make_request("s3cr3t")
+    expires_at, sig = signed_params(req, "mongo:default/images:abc123")
+    assert verify_resource(req, "mongo:default/images:abc123", expires_at, sig)
+    assert not verify_resource(req, "mongo:default/images:other", expires_at, sig)
+    assert not verify_resource(
+        req,
+        "mongo:default/images:abc123",
+        expires_at,
+        sig[:-1] + ("0" if sig[-1] != "0" else "1"),
+    )
+    past = datetime.now(UTC) + timedelta(seconds=-10)
+    from starlette_admin.storage.signer import sign_resource
+
+    assert not verify_resource(
+        req,
+        "mongo:default/images:abc123",
+        past,
+        sign_resource(req, "mongo:default/images:abc123", past),
+    )
+
+
+def test_require_resource_signature_accepts_and_rejects():
+    from starlette.exceptions import HTTPException
+    from starlette_admin.storage.signer import (
+        require_resource_signature,
+        signed_params,
+    )
+
+    req = _make_request("s3cr3t")
+    expires_at, sig = signed_params(req, "sqla:test:file1")
+    req.query_params = {"expires": str(int(expires_at.timestamp())), "sig": sig}
+    assert require_resource_signature(req, "sqla:test:file1") == expires_at
+    req.query_params = {}
+    with pytest.raises(HTTPException) as exc:
+        require_resource_signature(req, "sqla:test:file1")
+    assert exc.value.status_code == 403
+
+
+def test_signer_secret_missing_raises():
+    from starlette_admin.storage.signer import _get_secret, sign
+
+    req = _make_request("s3cr3t")
+    req.app.state.ADMIN_SECRET_KEY = None
+    with pytest.raises(RuntimeError, match="ADMIN_SECRET_KEY"):
+        _get_secret(req)
+    with pytest.raises(RuntimeError, match="ADMIN_SECRET_KEY"):
+        sign(req, "s", "k", datetime.now(UTC))
+
+
+def test_signer_utc_and_timestamp_branches():
+    from starlette_admin.storage.signer import _as_timestamp, _as_utc
+
+    assert _as_utc(0) == datetime(1970, 1, 1, tzinfo=UTC)
+    naive = datetime(2026, 1, 2, 3, 4, 5)
+    assert _as_utc(naive) == naive.replace(tzinfo=UTC)
+    assert _as_timestamp(123) == 123
+    with pytest.raises(TypeError):
+        _as_utc(object())  # type: ignore[arg-type]
+
+
+def test_require_resource_signature_rejects_forged_and_expired():
+    from datetime import timedelta
+
+    from starlette.exceptions import HTTPException
+    from starlette_admin.storage.signer import (
+        require_resource_signature,
+        sign_resource,
+        signed_params,
+    )
+
+    req = _make_request("s3cr3t")
+    expires_at, sig = signed_params(req, "sqla:test:file1")
+    req.query_params = {
+        "expires": str(int(expires_at.timestamp())),
+        "sig": sig[:-1] + ("0" if sig[-1] != "0" else "1"),
+    }
+    with pytest.raises(HTTPException) as exc:
+        require_resource_signature(req, "sqla:test:file1")
+    assert exc.value.status_code == 403
+    past = datetime.now(UTC) + timedelta(seconds=-10)
+    req.query_params = {
+        "expires": str(int(past.timestamp())),
+        "sig": sign_resource(req, "sqla:test:file1", past),
+    }
+    with pytest.raises(HTTPException) as exc:
+        require_resource_signature(req, "sqla:test:file1")
+    assert exc.value.status_code == 403
+
+
+def test_mongo_serve_file_missing_returns_404():
+    from starlette.exceptions import HTTPException
+    from starlette_admin.contrib.mongoengine.admin import _serve_file
+    from starlette_admin.storage.signer import signed_params
+
+    req = _make_request("s3cr3t")
+    db, col, pk = "default", "images", "not-a-valid-objectid"
+    expires_at, sig = signed_params(req, f"mongo:{db}/{col}:{pk}")
+    req.path_params = {"db": db, "col": col, "pk": pk}
+    req.query_params = {"expires": str(int(expires_at.timestamp())), "sig": sig}
+    with pytest.raises(HTTPException) as exc:
+        _serve_file(req)
+    assert exc.value.status_code == 404
+
+    # ── BaseAdmin._storable_file_value ────────────────────────────────────────────def test_storable_file_value_shapes():
     info = FileInfo(
         filename="a.txt", content_type="text/plain", size=1, storage="s", key="a.txt"
     )
