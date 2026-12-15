@@ -111,6 +111,20 @@ def _locked_client() -> TestClient:
     return CsrfTestClient(app)
 
 
+def _open_client() -> TestClient:
+    OpenAuthorView._db.truncate()
+    OpenBookInline._db.truncate()
+    OpenAuthorView._db.insert(Author(name="Alice").to_tinydb_doc())
+    OpenAuthorView._db.insert(Author(name="Bob").to_tinydb_doc())
+    OpenBookInline._db.insert(Book(author_id=1, title="Book1").to_tinydb_doc())
+    OpenBookInline._db.insert(Book(author_id=2, title="Book2").to_tinydb_doc())
+    admin = BaseAdmin()
+    app = Starlette()
+    admin.add_view(OpenAuthorView(Author))
+    admin.mount_to(app)
+    return CsrfTestClient(app)
+
+
 class TestInlineAuthBypass:
     def test_inline_edit_denied_when_can_edit_false(self):
         client = _locked_client()
@@ -473,6 +487,94 @@ class TestInlinePreAuthorization:
         )
         assert resp.status_code == 403
         assert len(AuthorView._db) == before
+
+    def test_open_create_route_pk_edit_denied(self):
+        client = _open_client()
+        before = len(OpenAuthorView._db)
+        resp = client.post(
+            "/admin/open-author/create",
+            data={
+                "name": "Eve",
+                "inlines.open-book.0.pk": "1",
+                "inlines.open-book.0.title": "HACKED",
+            },
+            follow_redirects=False,
+        )
+        assert resp.status_code == 403
+        assert len(OpenAuthorView._db) == before
+        assert OpenBookInline._get(1).title == "Book1"
+
+    def test_open_create_route_pk_delete_denied(self):
+        client = _open_client()
+        before = len(OpenAuthorView._db)
+        resp = client.post(
+            "/admin/open-author/create",
+            data={
+                "name": "Eve",
+                "inlines.open-book.0.pk": "1",
+                "inlines.open-book.0.title": "Book1",
+                "inlines.open-book.0.DELETE": "on",
+            },
+            follow_redirects=False,
+        )
+        assert resp.status_code == 403
+        assert len(OpenAuthorView._db) == before
+        assert OpenBookInline._get(1) is not None
+
+    def test_delete_row_without_pk_is_noop(self):
+        client = _open_client()
+        resp = client.post(
+            "/admin/open-author/edit?pk=1",
+            data={
+                "name": "Alice2",
+                "inlines.open-book.0.DELETE": "on",
+            },
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert OpenAuthorView._db.get(doc_id=1)["name"] == "Alice2"
+        assert OpenBookInline._get(1) is not None
+
+    def test_generic_ownership_http_exception_reraised(self):
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock
+
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+        from starlette_admin.views import InlineModelView as CoreInline
+
+        inline = object.__new__(CoreInline)
+        inline.find_by_parent = AsyncMock(side_effect=StarletteHTTPException(404))
+        try:
+            asyncio.run(
+                inline.ensure_child_belongs_to_parent(MagicMock(), "1", object())
+            )
+        except StarletteHTTPException as exc:
+            assert exc.status_code == 404
+        else:
+            raise AssertionError("expected HTTPException(404) to be reraised")
+
+    def test_authorize_async_permission_hooks(self):
+        import asyncio
+        from unittest.mock import MagicMock
+
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+        from starlette_admin.views import InlineModelView as CoreInline
+
+        async def _accessible(request):
+            return True
+
+        async def _cannot_edit(request):
+            return False
+
+        inline = object.__new__(CoreInline)
+        inline.is_accessible = _accessible
+        inline.can_edit = _cannot_edit
+        try:
+            asyncio.run(inline.authorize_inline_operation(MagicMock(), "edit"))
+        except StarletteHTTPException as exc:
+            assert exc.status_code == 403
+        else:
+            raise AssertionError("expected HTTPException(403)")
 
     def test_generic_ownership_backend_error_is_403(self):
         import asyncio
