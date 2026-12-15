@@ -3,7 +3,10 @@ error paths. No database connection is required: everything here inspects
 model metadata available at class-definition time.
 """
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
+from starlette.exceptions import HTTPException
 from starlette_admin.contrib.tortoise import ModelView
 from starlette_admin.contrib.tortoise.converters import ModelConverter
 from starlette_admin.contrib.tortoise.exceptions import (
@@ -110,3 +113,76 @@ def test_non_model_field_excluded_from_filter_by_default():
     by_name = {f.name: f for f in ItemView(Item).fields}
     assert by_name["name"].filterable is True
     assert by_name["plain_prop"].filterable is False
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_malformed_pk_is_403():
+    from starlette_admin.contrib.tortoise.view import (
+        InlineModelView as TortoiseInline,
+    )
+
+    inline = object.__new__(TortoiseInline)
+    inline._coerce_pk = MagicMock(return_value=None)
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(MagicMock(), "bad", object())
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_filter_error_is_403():
+    from starlette_admin.contrib.tortoise.view import (
+        InlineModelView as TortoiseInline,
+    )
+
+    inline = object.__new__(TortoiseInline)
+    inline._coerce_pk = MagicMock(return_value=1)
+    inline.parent_view = MagicMock()
+    inline.parent_view.get_pk_value = AsyncMock(return_value=1)
+    inline.pk_attr = "id"
+    inline._get_fk_attr = MagicMock(return_value="article_id")
+    model = MagicMock()
+    model.filter.side_effect = RuntimeError("db down")
+    inline.model = model
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(MagicMock(), "1", object())
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_not_exists_is_403():
+    from starlette_admin.contrib.tortoise.view import (
+        InlineModelView as TortoiseInline,
+    )
+
+    inline = object.__new__(TortoiseInline)
+    inline._coerce_pk = MagicMock(return_value=1)
+    inline.parent_view = MagicMock()
+    inline.parent_view.get_pk_value = AsyncMock(return_value=1)
+    inline.pk_attr = "id"
+    inline._get_fk_attr = MagicMock(return_value="article_id")
+    qs = MagicMock()
+    qs.exists = AsyncMock(return_value=False)
+    inline.model = MagicMock()
+    inline.model.filter.return_value = qs
+    with pytest.raises(HTTPException) as exc:
+        await inline.ensure_child_belongs_to_parent(MagicMock(), "999", object())
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inline_ownership_exists_ok():
+    from starlette_admin.contrib.tortoise.view import (
+        InlineModelView as TortoiseInline,
+    )
+
+    inline = object.__new__(TortoiseInline)
+    inline._coerce_pk = MagicMock(return_value=1)
+    inline.parent_view = MagicMock()
+    inline.parent_view.get_pk_value = AsyncMock(return_value=1)
+    inline.pk_attr = "id"
+    inline._get_fk_attr = MagicMock(return_value="article_id")
+    qs = MagicMock()
+    qs.exists = AsyncMock(return_value=True)
+    inline.model = MagicMock()
+    inline.model.filter.return_value = qs
+    await inline.ensure_child_belongs_to_parent(MagicMock(), "1", object())
