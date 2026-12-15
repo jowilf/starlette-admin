@@ -11,7 +11,9 @@ from mongoengine.errors import DoesNotExist, ValidationError
 from mongoengine.fields import GridFSProxy
 from mongoengine.queryset import QNode
 from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
+from starlette.status import HTTP_403_FORBIDDEN
 from starlette_admin.contrib.mongoengine.converters import (
     BaseMongoEngineModelConverter,
     ModelConverter,
@@ -558,6 +560,29 @@ class InlineModelView(BaseInlineModelView[MongoBaseField], ModelView):
         )
         _log.debug("find_by_parent %s → %d row(s)", self.document.__name__, len(rows))
         return rows
+
+    async def ensure_child_belongs_to_parent(
+        self, request: Request, child_pk: Any, parent: Any
+    ) -> None:
+        """Confirm one child PK belongs to the parent with a single query.
+
+        Matches ``objects(id=child_pk, fk=parent.pk).first()`` instead of
+        loading every child row. Missing, malformed, and other parents'
+        PKs raise ``403``.
+        """
+        try:
+            # Composite fk_attr is unsupported here (see BaseInlineModelView).
+            assert isinstance(self.fk_attr, str)
+            exists = (
+                self.document.objects(  # ty: ignore[missing-attribute]
+                    id=child_pk, **{self.fk_attr: parent.pk}
+                ).first()
+                is not None
+            )
+        except Exception as exc:
+            raise HTTPException(HTTP_403_FORBIDDEN) from exc
+        if not exists:
+            raise HTTPException(HTTP_403_FORBIDDEN)
 
     async def _populate_obj(
         self,
