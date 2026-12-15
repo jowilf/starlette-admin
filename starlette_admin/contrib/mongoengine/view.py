@@ -574,7 +574,7 @@ class InlineModelView(BaseInlineModelView[MongoBaseField], ModelView):
             # Composite fk_attr is unsupported here (see BaseInlineModelView).
             assert isinstance(self.fk_attr, str)
             exists = (
-                self.document.objects(  # ty: ignore[unresolved-attribute]
+                self.document.objects(  # ty: ignore[missing-attribute]
                     id=child_pk, **{self.fk_attr: parent.pk}
                 ).first()
                 is not None
