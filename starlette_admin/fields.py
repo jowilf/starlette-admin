@@ -157,10 +157,12 @@ class BaseField:
     default: Any | None = None
     # Excluded from equality: closures never compare equal.
     getter: Getter | None = dc_field(default=None, compare=False)
-    formatter: dict[RequestAction, Formatter] | None = dc_field(
+    formatter: builtins.dict[RequestAction, Formatter] | None = dc_field(
         default=None, compare=False
     )
-    parser: dict[RequestAction, Parser] | None = dc_field(default=None, compare=False)
+    parser: builtins.dict[RequestAction, Parser] | None = dc_field(
+        default=None, compare=False
+    )
     id: str = ""
     filters: list[builtins.type["BaseFilter"]] | None = None
     required: bool | None = False
@@ -182,7 +184,7 @@ class BaseField:
     detail_template: str = "fields/detail/text.html"
     null_template: str = "fields/detail/_null.html"
     empty_template: str = "fields/detail/_empty.html"
-    extra: dict[str, Any] | None = None
+    extra: builtins.dict[str, Any] | None = None
     error_class = "is-invalid"
     # Set by `BaseModelView._init_fields`: the field's fully dotted name.
     # Differs from `name` only for fields nested under a CollectionField.
@@ -251,7 +253,7 @@ class BaseField:
         return await self.parse_form_data(request, raw)
 
     async def validate(
-        self, request: Request, value: Any, form_values: dict[str, Any]
+        self, request: Request, value: Any, form_values: builtins.dict[str, Any]
     ) -> None:
         """Validates this field's parsed form value, raising `ValueError` on
         the first failure.
@@ -277,7 +279,7 @@ class BaseField:
         request: Request,
         validators: Sequence[Validator],
         value: Any,
-        form_values: dict[str, Any],
+        form_values: builtins.dict[str, Any],
     ) -> None:
         """Runs each validator in order, awaiting async ones, stopping at the
         first `ValueError`."""
@@ -426,7 +428,7 @@ class BaseField:
             bool(self.inline_editable) and action == RequestAction.LIST
         )
 
-    def dict(self) -> dict[str, Any]:
+    def dict(self) -> builtins.dict[str, Any]:
         """Return the dataclass instance as a dictionary."""
         return asdict(self)
 
