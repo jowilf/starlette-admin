@@ -26,14 +26,17 @@ from sqlalchemy import (
 from sqlalchemy.dialects.mysql import INTEGER, YEAR
 from sqlalchemy.dialects.postgresql import BIT, HSTORE, INET, MACADDR
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
+    Session,
     column_property,
     mapped_column,
     relationship,
 )
 from sqlalchemy_file.exceptions import ValidationError as FileValidationError
+from starlette.requests import Request
 from starlette_admin import (
     BooleanField,
     DateField,
@@ -59,6 +62,7 @@ from starlette_admin.contrib.sqla.exceptions import (
 from starlette_admin.contrib.sqla.fields import FileField, ImageField
 from starlette_admin.contrib.sqla.view import ModelView
 from starlette_admin.exceptions import FormValidationError
+from starlette_admin.types import RequestAction
 
 
 class Base(DeclarativeBase):
@@ -228,6 +232,18 @@ def test_other_fields_conversion():
         JSONField("hstore"),
         StringField("cp", exclude_from_edit=True, exclude_from_create=True),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("session_cls", [Session, AsyncSession])
+async def test_find_by_pks_empty_selection_skips_query(session_cls):
+    request = Request({"type": "http"})
+    request.state.action = RequestAction.LIST
+    request.state.session = MagicMock(spec=session_cls)
+    request.state.session.execute.side_effect = AssertionError("unexpected query")
+
+    assert await ModelView(User).find_by_pks(request, []) == []
+    request.state.session.execute.assert_not_called()
 
 
 def test_pk_field():
