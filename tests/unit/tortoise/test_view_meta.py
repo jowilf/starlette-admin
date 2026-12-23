@@ -106,6 +106,15 @@ def test_register_converter_plugin_api():
         del _EXTERNAL_CONVERTERS[_PluginFieldType]
 
 
+def test_non_model_field_excluded_from_filter_by_default():
+    class ItemView(ModelView):
+        fields = ["id", "name", StringField("plain_prop")]
+
+    by_name = {f.name: f for f in ItemView(Item).fields}
+    assert by_name["name"].filterable is True
+    assert by_name["plain_prop"].filterable is False
+
+
 @pytest.mark.asyncio
 async def test_inline_ownership_malformed_pk_is_403():
     from starlette_admin.contrib.tortoise.view import (
