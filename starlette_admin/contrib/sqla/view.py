@@ -482,6 +482,8 @@ class ModelView(BaseModelView[Mapped[Any]]):
 
     async def find_by_pks(self, request: Request, pks: list[Any]) -> Sequence[Any]:
         _log.debug("find_by_pks %s: %d pk(s)", self.model.__name__, len(pks))
+        if not pks:
+            return []
         has_multiple_pks = isinstance(self._pk_column, tuple)
         try:
             return await self._exec_find_by_pks(request, pks)
