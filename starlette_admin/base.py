@@ -983,6 +983,22 @@ class BaseAdmin:
             return self._render_inline_edit_field(
                 request, view, field, value, errors=exc.errors, status_code=HTTP_422
             )
+        except ActionFailed as exc:
+            _log.warning(
+                "inline-edit failed: key=%r pk=%r field=%r: %s",
+                key,
+                pk,
+                field_name,
+                exc.msg,
+            )
+            return self._render_inline_edit_field(
+                request,
+                view,
+                field,
+                value,
+                errors={field.name: exc.msg},
+                status_code=HTTP_422,
+            )
         except HTTPException:
             raise
         except Exception as exc:
@@ -1195,6 +1211,14 @@ class BaseAdmin:
                     field_name,
                     msg,
                 )
+        except ActionFailed as exc:
+            status = "error"
+            message = str(exc.msg)
+            _log.warning("import row %d failed: %s", row_num, message)
+            result.errors.append(
+                ImportRowError(row=row_num, field=None, message=message)
+            )
+            row_errors.append({"field": None, "message": message})
         except Exception as exc:
             status = "error"
             message = gettext("An unexpected error occurred while processing this row.")
@@ -1833,6 +1857,37 @@ class BaseAdmin:
             result.append({"inline": inline, "rows": rows})
         return result
 
+    async def _render_form_error_response(
+        self,
+        request: Request,
+        view: BaseModelView,
+        template: str,
+        config: dict[str, Any],
+        dict_obj: dict[str, Any],
+        inline_data: dict[str, list[dict[str, Any]]],
+        *,
+        parent: Any = None,
+        errors: Mapping[Any, Any] | None = None,
+        error: str | None = None,
+    ) -> Response:
+        """Re-render a create/edit form with HTTP 422 after a validation or
+        action failure, preserving the submitted form and inline inputs."""
+        if errors is not None:
+            config["errors"] = errors
+        if error is not None:
+            config["error"] = error
+        config["obj"] = dict_obj
+        config["inlines"] = await self._inlines_context(
+            request, view, parent=parent, inline_data=inline_data
+        )
+        await self._render_form_body(request, view, dict_obj, errors, config)
+        return self._template_response(
+            request=request,
+            name=template,
+            context=config,
+            status_code=HTTP_422,
+        )
+
     @route("/{key}/create", methods=["GET", "POST"], name="create")
     async def _render_create(self, request: Request) -> Response:
         request.state.action = RequestAction.CREATE
@@ -1864,21 +1919,14 @@ class BaseAdmin:
                 key,
                 list(inline_errors.get("inlines", {}).keys()),
             )
-            config.update(
-                {
-                    "errors": inline_errors,
-                    "obj": dict_obj,
-                    "inlines": await self._inlines_context(
-                        request, view, inline_data=inline_data
-                    ),
-                }
-            )
-            await self._render_form_body(request, view, dict_obj, inline_errors, config)
-            return self._template_response(
-                request=request,
-                name=view.create_template,
-                context=config,
-                status_code=HTTP_422,
+            return await self._render_form_error_response(
+                request,
+                view,
+                view.create_template,
+                config,
+                dict_obj,
+                inline_data,
+                errors=inline_errors,
             )
         try:
             await view.validate_fields(request, dict_obj)
@@ -1893,21 +1941,25 @@ class BaseAdmin:
                 key,
                 list(all_errors.keys()),
             )
-            config.update(
-                {
-                    "errors": all_errors,
-                    "obj": dict_obj,
-                    "inlines": await self._inlines_context(
-                        request, view, inline_data=inline_data
-                    ),
-                }
+            return await self._render_form_error_response(
+                request,
+                view,
+                view.create_template,
+                config,
+                dict_obj,
+                inline_data,
+                errors=all_errors,
             )
-            await self._render_form_body(request, view, dict_obj, all_errors, config)
-            return self._template_response(
-                request=request,
-                name=view.create_template,
-                context=config,
-                status_code=HTTP_422,
+        except ActionFailed as exc:
+            _log.warning("create failed: key=%s: %s", key, exc.msg)
+            return await self._render_form_error_response(
+                request,
+                view,
+                view.create_template,
+                config,
+                dict_obj,
+                inline_data,
+                error=exc.msg,
             )
         pk = await view.get_pk_value(request, obj)
         _log.info("create success: key=%s pk=%s", key, pk)
@@ -1968,21 +2020,15 @@ class BaseAdmin:
                 pk,
                 list(inline_errors.get("inlines", {}).keys()),
             )
-            config.update(
-                {
-                    "errors": inline_errors,
-                    "obj": dict_obj,
-                    "inlines": await self._inlines_context(
-                        request, view, parent=obj, inline_data=inline_data
-                    ),
-                }
-            )
-            await self._render_form_body(request, view, dict_obj, inline_errors, config)
-            return self._template_response(
-                request=request,
-                name=view.edit_template,
-                context=config,
-                status_code=HTTP_422,
+            return await self._render_form_error_response(
+                request,
+                view,
+                view.edit_template,
+                config,
+                dict_obj,
+                inline_data,
+                parent=obj,
+                errors=inline_errors,
             )
         try:
             await view.validate_fields(request, dict_obj)
@@ -1998,21 +2044,27 @@ class BaseAdmin:
                 pk,
                 list(all_errors.keys()),
             )
-            config.update(
-                {
-                    "errors": all_errors,
-                    "obj": dict_obj,
-                    "inlines": await self._inlines_context(
-                        request, view, parent=obj, inline_data=inline_data
-                    ),
-                }
+            return await self._render_form_error_response(
+                request,
+                view,
+                view.edit_template,
+                config,
+                dict_obj,
+                inline_data,
+                parent=obj,
+                errors=all_errors,
             )
-            await self._render_form_body(request, view, dict_obj, all_errors, config)
-            return self._template_response(
-                request=request,
-                name=view.edit_template,
-                context=config,
-                status_code=HTTP_422,
+        except ActionFailed as exc:
+            _log.warning("edit failed: key=%s pk=%s: %s", key, pk, exc.msg)
+            return await self._render_form_error_response(
+                request,
+                view,
+                view.edit_template,
+                config,
+                dict_obj,
+                inline_data,
+                parent=obj,
+                error=exc.msg,
             )
         pk = await view.get_pk_value(request, obj)
         _log.info("edit success: key=%s pk=%s", key, pk)

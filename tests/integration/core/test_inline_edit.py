@@ -35,7 +35,7 @@ from starlette_admin import (
     TextAreaField,
 )
 from starlette_admin.events import AdminEvent
-from starlette_admin.exceptions import FormValidationError
+from starlette_admin.exceptions import ActionFailed, FormValidationError
 from starlette_admin.types import RequestAction
 
 from tests.integration.core.tinydb_model_view import TinydbBaseModel, TinydbModelView
@@ -350,6 +350,27 @@ class TestInlineEditPost:
         assert response.status_code == 500
         assert "text/html" in response.headers["content-type"]
         assert "Something went wrong!" in response.text
+        assert 'value="x"' in response.text
+        assert PostView._get(1).title == "Hello world"
+
+    def test_post_action_failed_rerenders_fragment_422(self):
+        class LockedPostView(PostView):
+            async def before_edit(self, request, data, obj):
+                raise ActionFailed("Post is locked")
+
+        admin = BaseAdmin()
+        app = Starlette()
+        admin.add_view(AuthorView(Author))
+        admin.add_view(LockedPostView(Post))
+        admin.mount_to(app)
+        client = CsrfTestClient(app, base_url="http://testserver")
+        response = client.post(
+            "/admin/_api/inline-edit-post/inline-edit?pk=1&field=title",
+            data={"title": "x"},
+        )
+        assert response.status_code == 422
+        assert "text/html" in response.headers["content-type"]
+        assert "Post is locked" in response.text
         assert 'value="x"' in response.text
         assert PostView._get(1).title == "Hello world"
 

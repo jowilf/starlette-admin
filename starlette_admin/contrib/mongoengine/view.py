@@ -28,7 +28,7 @@ from starlette_admin.contrib.mongoengine.helpers import (
     build_order_clauses,
     normalize_list,
 )
-from starlette_admin.exceptions import FormValidationError
+from starlette_admin.exceptions import ActionFailed, FormValidationError
 from starlette_admin.filters import FilterGroup, FilterRegistry
 from starlette_admin.helpers import not_none, prettify_class_name, slugify_class_name
 from starlette_admin.logging import get_logger
@@ -413,10 +413,11 @@ class ModelView(BaseModelView[MongoBaseField]):
 
     async def handle_exception(self, request: Request, exc: Exception) -> None:
         """Translate a mongoengine `ValidationError` into a `FormValidationError`
-        so field-level errors surface on the form. Any other exception is logged
-        and re-raised unchanged.
+        so field-level errors surface on the form. `FormValidationError` and
+        `ActionFailed` are re-raised unchanged; any other exception is logged
+        and re-raised.
         """
-        if isinstance(exc, FormValidationError):
+        if isinstance(exc, (FormValidationError, ActionFailed)):
             raise exc
         if isinstance(exc, ValidationError):
             _log.debug(
