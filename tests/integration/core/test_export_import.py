@@ -17,6 +17,7 @@ import openpyxl
 import pytest
 from starlette.applications import Starlette
 from starlette_admin import BaseAdmin, FileField, FloatField, IntegerField, StringField
+from starlette_admin.exceptions import ActionFailed
 from starlette_admin.export import (
     CsvExporter,
     JsonExporter,
@@ -684,6 +685,32 @@ class TestImportHappyPath:
         assert data["has_errors"]
         assert len(data["errors"]) == 1
         assert data["errors"][0]["row"] == 1
+
+    def test_import_surfaces_action_failed_message(self):
+        class BlockedProductView(ProductView):
+            async def before_create(self, request, data, obj):
+                raise ActionFailed("SKU is blocked")
+
+        ProductView._db.truncate()
+        admin = BaseAdmin()
+        app = Starlette()
+        admin.add_view(BlockedProductView(Product))
+        admin.mount_to(app)
+        client = CsrfTestClient(app)
+
+        upload = _csv_upload([["Name", "Price", "Sku"], ["Widget", "9.99", "BLK-1"]])
+        r = client.post(
+            "/admin/_api/product/import",
+            data={"format": "csv"},
+            files={"file": upload},
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["rows_created"] == 0
+        assert data["has_errors"]
+        assert data["errors"] == [
+            {"row": 1, "field": None, "message": "SKU is blocked"}
+        ]
 
     def test_deselecting_pk_field_lets_backend_auto_generate(self, client_with_data):
         """Omitting "id" from `fields` is the field-selection equivalent of

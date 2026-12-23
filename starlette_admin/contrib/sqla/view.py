@@ -607,8 +607,8 @@ class ModelView(BaseModelView[Mapped[Any]]):
             _log.info("Created %s", self.model.__name__)
             return obj
         except Exception as e:
-            if isinstance(e, FormValidationError):
-                _log.warning("create %s: validation failed: %s", self.model.__name__, e)
+            if isinstance(e, (FormValidationError, ActionFailed)):
+                _log.warning("create %s: failed: %s", self.model.__name__, e)
             else:
                 _log.error(
                     "create %s: unexpected error: %s",
@@ -661,10 +661,8 @@ class ModelView(BaseModelView[Mapped[Any]]):
             _log.info("Edited %s pk=%r", self.model.__name__, pk)
             return obj
         except Exception as e:
-            if isinstance(e, FormValidationError):
-                _log.warning(
-                    "edit %s pk=%r: validation failed: %s", self.model.__name__, pk, e
-                )
+            if isinstance(e, (FormValidationError, ActionFailed)):
+                _log.warning("edit %s pk=%r: failed: %s", self.model.__name__, pk, e)
             else:
                 _log.error(
                     "edit %s pk=%r: unexpected error: %s",
@@ -759,12 +757,15 @@ class ModelView(BaseModelView[Mapped[Any]]):
                     )
                 await anyio.to_thread.run_sync(_delete_in_savepoint)
         except Exception as e:  # pragma: no cover
-            _log.error(
-                "delete %s: unexpected error: %s",
-                self.model.__name__,
-                e,
-                exc_info=True,
-            )
+            if isinstance(e, ActionFailed):
+                _log.warning("delete %s: failed: %s", self.model.__name__, e.msg)
+            else:
+                _log.error(
+                    "delete %s: unexpected error: %s",
+                    self.model.__name__,
+                    e,
+                    exc_info=True,
+                )
             raise
 
         def _make_after_delete_committed(obj: Any, pk: Any) -> Callable[[], Any]:

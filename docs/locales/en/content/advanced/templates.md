@@ -180,6 +180,7 @@ Every built-in page extends `layout.html`, which extends `base.html`. Override a
 | `content` | The complete body of the form page |
 | `form_before` | An insertion point preceding the form card |
 | `create_card_header` / `edit_card_header` | The header area inside the form card |
+| `form_error` | The form-level error alert banner rendered when `ActionFailed` is raised |
 | `create_form` / `edit_form` | The [form layout](form-layout.md) groups (each rendered via `_form_group.html`) and their field input elements |
 | `create_inlines` / `edit_inlines` | The inline formset area |
 | `form_footer` | The Save, Save and continue, and Add another buttons |

@@ -29,6 +29,9 @@ class LoginFailed(StarletteAdminException):
 
 
 class ActionFailed(StarletteAdminException):
+    """Raised to abort an action, create, edit, inline-edit, or import
+    operation with a user-facing error message."""
+
     def __init__(self, msg: str) -> None:
         super().__init__(msg)
         self.msg = msg

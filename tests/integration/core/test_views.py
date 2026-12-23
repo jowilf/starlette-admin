@@ -25,7 +25,7 @@ from starlette_admin import (
     TextAreaField,
     route,
 )
-from starlette_admin.exceptions import FormValidationError
+from starlette_admin.exceptions import ActionFailed, FormValidationError
 from starlette_admin.views import CustomView, DropDown, Link
 
 from tests.integration.core.tinydb_model_view import TinydbBaseModel, TinydbModelView
@@ -592,6 +592,40 @@ class TestViews:
         response = client.post("/admin/post/edit?pk=1", data=dummy_data)
         assert response.status_code == 422
         assert "Ensure Post title has at least 03 characters" in response.text
+
+    def test_model_view_create_and_edit_action_failed(self):
+        class LockedPostView(PostView):
+            async def before_create(self, request: Request, data: dict, obj):
+                raise ActionFailed("Cannot create locked post")
+
+            async def before_edit(self, request: Request, data: dict, obj):
+                raise ActionFailed("Cannot edit locked post")
+
+        admin = BaseAdmin()
+        app = Starlette()
+        admin.add_view(LockedPostView(Post))
+        admin.mount_to(app)
+        client = CsrfTestClient(app)
+        initial_count = PostView._len()
+        original_title = PostView._get(1).title
+        payload = {
+            "title": "Preserved Title",
+            "content": "This is a content",
+            "views": None,
+            "tags": ["tag1"],
+        }
+
+        create_res = client.post("/admin/post/create", data=payload)
+        assert create_res.status_code == 422
+        assert "Cannot create locked post" in create_res.text
+        assert 'value="Preserved Title"' in create_res.text
+        assert PostView._len() == initial_count
+
+        edit_res = client.post("/admin/post/edit?pk=1", data=payload)
+        assert edit_res.status_code == 422
+        assert "Cannot edit locked post" in edit_res.text
+        assert 'value="Preserved Title"' in edit_res.text
+        assert PostView._get(1).title == original_title
 
     def test_model_view_delete(self):
         admin = BaseAdmin()

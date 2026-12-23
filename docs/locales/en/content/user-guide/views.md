@@ -405,6 +405,8 @@ class PostView(ModelView):
 
 The available hooks are `before_create`, `after_create`, `after_create_committed`, `before_edit`, `after_edit`, `after_edit_committed`, `before_delete`, `after_delete`, and `after_delete_committed`.
 
+To abort an operation with a user-facing message from a hook or `handle_exception`, raise `FormValidationError` for field-level errors or `ActionFailed` for a form- or operation-level error banner.
+
 #### Committed hooks
 
 `after_create_committed`, `after_edit_committed`, and `after_delete_committed` run only after the database transaction commits. Use them for side effects that must not happen when a write rolls back, such as sending email or queuing background jobs:
