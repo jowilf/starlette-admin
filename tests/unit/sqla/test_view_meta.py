@@ -3,6 +3,7 @@ import re
 import uuid
 from datetime import date, datetime, time
 from decimal import Decimal
+from typing import cast
 from unittest.mock import MagicMock
 from uuid import UUID
 
@@ -28,6 +29,7 @@ from sqlalchemy.dialects.postgresql import BIT, HSTORE, INET, MACADDR
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import (
     DeclarativeBase,
+    InstrumentedAttribute,
     Mapped,
     column_property,
     mapped_column,
@@ -57,6 +59,7 @@ from starlette_admin.contrib.sqla.exceptions import (
     NotSupportedColumn,
 )
 from starlette_admin.contrib.sqla.fields import FileField, ImageField
+from starlette_admin.contrib.sqla.helpers import extract_column_python_type
 from starlette_admin.contrib.sqla.view import ModelView
 from starlette_admin.exceptions import FormValidationError
 
@@ -245,6 +248,12 @@ def test_pk_field_excluded_from_fields():
         fields = ["float"]
 
     assert DocumentView(Document).pk_field == StringField("int")
+
+
+def test_extract_column_python_type_falls_back_to_str_for_object_type() -> None:
+    attr = MagicMock()
+    attr.type.python_type = object
+    assert extract_column_python_type(cast("InstrumentedAttribute", attr)) is str
 
 
 def test_not_supported_array_columns():
