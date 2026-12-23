@@ -220,6 +220,11 @@ class ModelView(BaseModelView[Mapped[Any]]):
                 self.pk_field = StringField(_pk_attrs[0])
         self.pk_attr = self.pk_field.name
 
+    def _pk_attrs(self) -> list[str]:
+        if isinstance(self.pk_field, MultiplePKField):
+            return list(self.pk_field.pk_attrs)
+        return super()._pk_attrs()
+
     async def handle_action(
         self, request: Request, selection: ActionSelection, name: str
     ) -> Response | None:
