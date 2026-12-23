@@ -32,8 +32,10 @@ def engine() -> Engine:
     _engine = get_test_engine()
     Base.metadata.create_all(_engine)
     with Session(_engine) as session:
-        session.add(Record(id1="first,record", id2=1, id3=False, name="1st record"))
+        # Inserted out of pk order so ordering assertions can distinguish
+        # pk-sorted results from unordered (insertion-order) results.
         session.add(Record(id1="third,record", id2=3, id3=True, name="3rd record"))
+        session.add(Record(id1="first,record", id2=1, id3=False, name="1st record"))
         session.commit()
     yield _engine
     Base.metadata.drop_all(_engine)
@@ -96,6 +98,10 @@ async def test_find_by_pks(client: AsyncClient, session: Session):
     data = response.json()
     assert {"1st record", "3rd record"} == {x["name"] for x in data["items"]}
 
+
+async def test_default_sort_and_relation_lookup_order_by_pk_columns(
+    client: AsyncClient,
+):
     lookup_all = await client.get("/admin/_api/record/relation-lookup")
     assert lookup_all.status_code == 200
     assert [x["name"] for x in lookup_all.json()["items"]] == [
@@ -105,7 +111,9 @@ async def test_find_by_pks(client: AsyncClient, session: Session):
 
     list_resp = await client.get("/admin/record/list")
     assert list_resp.status_code == 200
+    assert list_resp.text.index("1st record") < list_resp.text.index("3rd record")
     assert "id1,id2,id3__asc" not in list_resp.text
+    assert "id1%2Cid2%2Cid3__asc" not in list_resp.text
 
 
 async def test_create(client: AsyncClient, session: Session):

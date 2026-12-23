@@ -834,6 +834,7 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
         if not self.inline_editable_fields:
             return
         fields_by_name = {f.name: f for f in self._resolved_fields}
+        pk_attrs = self._pk_attrs() if self.pk_attr else []
         for name in self.inline_editable_fields:
             field = fields_by_name.get(name)
             if field is None:
@@ -841,9 +842,7 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
                     f"{type(self).__name__}: inline_editable_fields references "
                     f"{name!r}, which is not declared in `fields`."
                 )
-            if name == self.pk_attr or name in getattr(
-                getattr(self, "pk_field", None), "pk_attrs", ()
-            ):
+            if name in pk_attrs:
                 raise ValueError(
                     f"{type(self).__name__}: inline_editable_fields cannot "
                     f"include the primary key field {name!r}."
@@ -2506,14 +2505,13 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
     def _pk_attrs(self) -> list[str]:
         """Return the model's primary key field name(s).
 
-        For single-column primary keys this is ``[self.pk_attr]``; for composite
-        primary keys backed by a ``MultiplePKField``, ``self.pk_attr`` is the
-        comma-joined virtual key used in serialized row dicts while
-        ``self.pk_field.pk_attrs`` holds the underlying model field names.
+        The default implementation assumes a single-column primary key and
+        returns ``[self.pk_attr]``. Backends that support composite primary
+        keys override this method, mirroring how ``get_pk_value`` is
+        overridden (see the SQLAlchemy backend). In those backends,
+        ``pk_attr`` is a comma-joined virtual key rather than a real model
+        attribute.
         """
-        pk_attrs = getattr(getattr(self, "pk_field", None), "pk_attrs", None)
-        if pk_attrs:
-            return list(pk_attrs)
         return [not_none(self.pk_attr)]
 
     def _default_sort(self) -> list[tuple[str, bool]]:
