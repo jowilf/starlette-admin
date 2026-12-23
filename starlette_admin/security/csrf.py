@@ -3,7 +3,6 @@ import secrets
 
 from itsdangerous import BadSignature, URLSafeSerializer
 from markupsafe import Markup, escape
-from starlette.datastructures import FormData
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, Response
@@ -129,8 +128,8 @@ class CSRFMiddleware(BaseHTTPMiddleware):
             # body() is called first so BaseHTTPMiddleware's _CachedRequest
             # buffers it; the inner app re-reads the same bytes fresh.
             await request.body()
-            form: FormData = await request.form()
-            return str(form.get(self.field_name) or "")
+            async with request.form() as form:
+                return str(form.get(self.field_name) or "")
 
         return None
 

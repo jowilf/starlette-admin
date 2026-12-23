@@ -158,6 +158,34 @@ def test_create_oversize_returns_422(storage_and_client):
                 f.max_size = 10 * 1024 * 1024
 
 
+@pytest.mark.parametrize(
+    ("files", "status_code"),
+    [
+        pytest.param(
+            {"cover": _upload(make_png(), "c.png", "image/png")}, 303, id="saved"
+        ),
+        pytest.param(
+            {"attachments": _upload(b"x", "evil.exe", "application/exe")},
+            422,
+            id="rejected",
+        ),
+    ],
+)
+def test_create_closes_uploaded_files(
+    storage_and_client, uploaded_files, files, status_code
+):
+    _storage, client = storage_and_client
+    r = client.post(
+        "/admin/article/create",
+        data={"title": "A"},
+        files=files,
+        follow_redirects=False,
+    )
+    assert r.status_code == status_code
+    assert uploaded_files
+    assert all(f.file.closed for f in uploaded_files)
+
+
 # ── list / detail render ──────────────────────────────────────────────────────
 
 
@@ -274,6 +302,46 @@ def test_edit_carry_through_when_no_new_upload(storage_and_client, tmp_path):
     assert r.status_code == 303
     assert ArticleView._get(1).cover["key"] == original_key
     assert (tmp_path / original_key).exists()
+
+
+def test_edit_closes_uploaded_files(storage_and_client, uploaded_files):
+    _storage, client = storage_and_client
+    client.post("/admin/article/create", data={"title": "A"}, follow_redirects=False)
+    r = client.post(
+        "/admin/article/edit?pk=1",
+        data={"title": "B"},
+        files={"cover": _upload(make_png(), "new.png", "image/png")},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert uploaded_files
+    assert all(f.file.closed for f in uploaded_files)
+
+
+def test_edit_closes_empty_file_input(storage_and_client, uploaded_files):
+    """A file input left empty is still sent by the browser as an empty file
+    part (``filename=""``), which the parser spools to a temporary file."""
+    _storage, client = storage_and_client
+    client.post("/admin/article/create", data={"title": "A"}, follow_redirects=False)
+    body = (
+        b"--b\r\n"
+        b'Content-Disposition: form-data; name="title"\r\n\r\n'
+        b"B\r\n"
+        b"--b\r\n"
+        b'Content-Disposition: form-data; name="cover"; filename=""\r\n'
+        b"Content-Type: application/octet-stream\r\n\r\n"
+        b"\r\n"
+        b"--b--\r\n"
+    )
+    r = client.post(
+        "/admin/article/edit?pk=1",
+        content=body,
+        headers={"Content-Type": "multipart/form-data; boundary=b"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert uploaded_files
+    assert all(f.file.closed for f in uploaded_files)
 
 
 def test_edit_delete_checkbox_clears_field(storage_and_client):

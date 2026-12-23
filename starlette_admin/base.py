@@ -482,12 +482,30 @@ class BaseAdmin:
             routes.append(
                 Route(
                     path,
-                    getattr(self, method_name),
+                    self._close_request_after(getattr(self, method_name)),
                     methods=fn._route_methods,
                     name=fn._route_name or method_name,
                 )
             )
         return routes
+
+    @staticmethod
+    def _close_request_after(
+        handler: Callable[[Request], Awaitable[Response]],
+    ) -> Callable[[Request], Awaitable[Response]]:
+        """Wrap a core route handler so the request is closed once it returns.
+
+        Starlette leaves closing a parsed form to whoever read it; closing the
+        request closes the temporary files of any uploads in it.
+        """
+
+        async def wrapper(request: Request) -> Response:
+            try:
+                return await handler(request)
+            finally:
+                await request.close()
+
+        return wrapper
 
     def _register_theme(self) -> None:
         """Wire `self.theme` into this admin: its `templates/`, `static/`,
