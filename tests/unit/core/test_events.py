@@ -822,3 +822,29 @@ async def test_admin_bus_unsubscribe_tuple_spec():
     await bus1.emit(_ctx(AdminEvent.AFTER_CREATE))
     await bus2.emit(_ctx(AdminEvent.AFTER_CREATE))
     assert calls == []
+
+
+def test_has_handlers():
+    """has_handlers reflects registrations and removals on both EventBus and AdminEventBus."""
+    admin_bus = AdminEventBus()
+    view_bus = EventBus()
+
+    async def h(ctx):
+        pass
+
+    assert not admin_bus.has_handlers(AdminEvent.AFTER_LOGIN)
+    assert not admin_bus.has_handlers(AdminEvent.BEFORE_CREATE)
+
+    admin_bus.on(AdminEvent.AFTER_LOGIN, h)
+    assert admin_bus.has_handlers(AdminEvent.AFTER_LOGIN)
+    assert admin_bus.has_handlers("after_login")
+    admin_bus.off(AdminEvent.AFTER_LOGIN, h)
+    assert not admin_bus.has_handlers(AdminEvent.AFTER_LOGIN)
+
+    admin_bus._register_view("order", view_bus)
+    view_bus.on(AdminEvent.BEFORE_CREATE, h)
+    assert view_bus.has_handlers(AdminEvent.BEFORE_CREATE)
+    assert admin_bus.has_handlers(AdminEvent.BEFORE_CREATE)
+    view_bus.off(AdminEvent.BEFORE_CREATE, h)
+    assert not view_bus.has_handlers(AdminEvent.BEFORE_CREATE)
+    assert not admin_bus.has_handlers(AdminEvent.BEFORE_CREATE)
