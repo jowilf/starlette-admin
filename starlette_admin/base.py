@@ -258,8 +258,8 @@ class BaseAdmin:
         self._set_admin(self.index_view)
         _log.debug("Admin: templates ready")
         self._ensure_secret_key()
-        self._init_locale()
         self._init_flash()
+        self._init_locale()
         self._init_csrf()
         self._init_auth()
         self._init_routes()
@@ -401,7 +401,9 @@ class BaseAdmin:
             _log.debug("_init_flash: FlashMiddleware already present, skipping")
             return
         assert self.secret_key is not None
-        self.middlewares.append(Middleware(FlashMiddleware, secret_key=self.secret_key))
+        self.middlewares.insert(
+            0, Middleware(FlashMiddleware, secret_key=self.secret_key)
+        )
         _log.debug("_init_flash: FlashMiddleware added")
 
     def _template_response(

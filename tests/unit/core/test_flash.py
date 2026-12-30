@@ -1,8 +1,10 @@
 import types
+from unittest.mock import MagicMock
 
 import pytest
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
@@ -220,3 +222,55 @@ def test_get_flashed_messages_drains_pending():
     client = TestClient(app, raise_server_exceptions=True)
     data = client.get("/both").json()
     assert data == [{"message": "pending msg", "category": "warning"}]
+
+
+def test_flash_after_middleware_finalized_warns():
+    """Calling flash() after FlashMiddleware has finalized the response warns instead of silently losing the message."""
+
+    class _OuterMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            try:
+                response = await call_next(request)
+            except ValueError:
+                flash(request, "after error", "error")
+                return PlainTextResponse("handled", status_code=500)
+            flash(request, "too late", "warning")
+            return response
+
+    async def do_flash(request: Request):
+        flash(request, "on time", "success")
+        return PlainTextResponse("ok")
+
+    async def do_fail(request: Request):
+        raise ValueError("boom")
+
+    async def do_read(request: Request):
+        return JSONResponse(get_flashed_messages(request))
+
+    app = Starlette(
+        routes=[
+            Route("/flash", do_flash, methods=["POST"]),
+            Route("/fail", do_fail, methods=["POST"]),
+            Route("/read", do_read, methods=["GET"]),
+        ],
+        middleware=[
+            Middleware(_OuterMiddleware),
+            Middleware(FlashMiddleware, secret_key=_SECRET),
+        ],
+    )
+    client = TestClient(app, raise_server_exceptions=True)
+    with pytest.warns(RuntimeWarning, match="already finalized the response"):
+        client.post("/flash")
+    with pytest.warns(RuntimeWarning, match="already finalized the response"):
+        assert client.post("/fail").status_code == 500
+    with pytest.warns(RuntimeWarning, match="already finalized the response"):
+        data = client.get("/read").json()
+    assert data == [{"message": "on time", "category": "success"}]
+
+    # MagicMock requests stubbing only admin_flash_pending must still work.
+    mock_request = MagicMock()
+    mock_request.state.admin_flash_pending = []
+    flash(mock_request, "mocked", "info")
+    assert mock_request.state.admin_flash_pending == [
+        {"message": "mocked", "category": "info"}
+    ]
