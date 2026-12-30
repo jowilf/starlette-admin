@@ -1749,9 +1749,14 @@ async def test_relation_field_serialize_without_view_raises():
 @pytest.mark.asyncio
 async def test_json_field_parse_form_data_none():
     field = JSONField("data")
-    form = MagicMock(**{"get.return_value": None})
-    result = await field.parse_form_data(MagicMock(), form)
-    assert result is None
+    for raw in (None, "", "   "):
+        form = MagicMock(**{"get.return_value": raw})
+        assert await field.parse_form_data(MagicMock(), form) is None
+
+    for bad_raw in ("{invalid", MagicMock()):
+        bad_form = MagicMock(**{"get.return_value": bad_raw})
+        with pytest.raises(ValueError, match="Invalid JSON value"):
+            await field.parse_form_data(MagicMock(), bad_form)
 
 
 # ── CollectionField serialize_value ────────────────────────────────────────────

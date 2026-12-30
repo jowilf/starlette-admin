@@ -388,7 +388,7 @@ fields = [
 
 ### JSONField
 
-Renders a JSON tree and code editor, and stores a Python `dict`. Pass a standard JSON Schema dictionary to `validation_schema` for client-side feedback.
+Renders a JSON tree and code editor, and stores a JSON value (typically a Python `dict` or `list`). Pass a standard JSON Schema dictionary to `validation_schema` for client-side feedback. Empty input resolves to `None`, while malformed JSON surfaces a validation error instead of silently overwriting the stored value.
 
 ### SlugField
 

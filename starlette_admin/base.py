@@ -1,6 +1,6 @@
 import importlib.resources
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
@@ -972,9 +972,15 @@ class BaseAdmin:
             )
 
         form = await request.form()
-        value = await field.parse_form_data(request, form)
-        data = {field.name: value}
+        value: Any = None
         try:
+            try:
+                value = await field.parse_form_data(request, form)
+            except ValueError as exc:
+                raise FormValidationError(
+                    {field.name: field_error_payload(exc)}
+                ) from exc
+            data = {field.name: value}
             await view.validate_fields(request, data)
             obj = await view.edit(request, pk, data)
         except FormValidationError as exc:
@@ -1155,14 +1161,18 @@ class BaseAdmin:
         row_errors: list[dict[str, Any]] = []
         data: dict[str, Any] = {}
         try:
-            data = await self._parse_import_row(row, fields, field_by_header, ctx)
+            data, parse_errors = await self._parse_import_row(
+                row, fields, field_by_header, ctx
+            )
             pk_value = data.get(view.pk_attr) if view.pk_attr else None
             # A None pk (unmatched or deselected column) means the backend
             # auto-generates it, so it must not trip the required check.
             skip_validation = (
                 (view.pk_attr,) if view.pk_attr and pk_value is None else ()
             )
-            await view.validate_fields(request, data, exclude=skip_validation)
+            await self._validate_parsed_fields(
+                request, view, data, parse_errors, exclude=skip_validation
+            )
 
             existing = None
             if ctx.update_existing and pk_value is not None:
@@ -1283,23 +1293,28 @@ class BaseAdmin:
         fields: list[BaseField],
         field_by_header: dict[str, BaseField],
         ctx: "ImportContext",
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         data: dict[str, Any] = {}
+        parse_errors: dict[str, Any] = {}
         unknown_headers: list[str] = []
         for header, value in row.items():
             matched_field: BaseField | None = field_by_header.get(header)
             if matched_field is None:
                 unknown_headers.append(header)
                 continue
-            data[matched_field.name] = await matched_field.parse_input(
-                ctx.request, value
-            )
+            try:
+                data[matched_field.name] = await matched_field.parse_input(
+                    ctx.request, value
+                )
+            except ValueError as exc:
+                data[matched_field.name] = None
+                parse_errors[matched_field.name] = field_error_payload(exc)
         if unknown_headers:
             _log.debug("import row: ignored unknown headers: %s", unknown_headers)
         for field in fields:
             if field.name not in data:
                 data[field.name] = None
-        return data
+        return data, parse_errors
 
     async def _check_import_row_cap(
         self,
@@ -1855,10 +1870,11 @@ class BaseAdmin:
             )
         form = await request.form()
         _log.debug("create POST: key=%s parsing form data", key)
-        dict_obj = await self._parse_form_data(request, form, view)
+        dict_obj, parse_errors = await self._parse_form_data(request, form, view)
         _log.debug("create POST: key=%s form values=%s", key, dict_obj)
         inline_data, inline_errors = await self._parse_inline_forms(request, view, form)
         if inline_errors:
+            all_errors: dict[str | int, Any] = {**parse_errors, **inline_errors}
             _log.warning(
                 "create inline validation errors: key=%s inlines=%s",
                 key,
@@ -1866,14 +1882,14 @@ class BaseAdmin:
             )
             config.update(
                 {
-                    "errors": inline_errors,
+                    "errors": all_errors,
                     "obj": dict_obj,
                     "inlines": await self._inlines_context(
                         request, view, inline_data=inline_data
                     ),
                 }
             )
-            await self._render_form_body(request, view, dict_obj, inline_errors, config)
+            await self._render_form_body(request, view, dict_obj, all_errors, config)
             return self._template_response(
                 request=request,
                 name=view.create_template,
@@ -1881,7 +1897,7 @@ class BaseAdmin:
                 status_code=HTTP_422,
             )
         try:
-            await view.validate_fields(request, dict_obj)
+            await self._validate_parsed_fields(request, view, dict_obj, parse_errors)
             await self._pre_authorize_inlines(request, view, None, inline_data)
             await self._process_file_fields(request, view, dict_obj)
             obj = await view.create(request, dict_obj)
@@ -1958,10 +1974,11 @@ class BaseAdmin:
             )
         form = await request.form()
         _log.debug("edit POST: key=%s pk=%s parsing form data", key, pk)
-        dict_obj = await self._parse_form_data(request, form, view)
+        dict_obj, parse_errors = await self._parse_form_data(request, form, view)
         _log.debug("edit POST: key=%s pk=%s form values=%s", key, pk, dict_obj)
         inline_data, inline_errors = await self._parse_inline_forms(request, view, form)
         if inline_errors:
+            all_errors: dict[str | int, Any] = {**parse_errors, **inline_errors}
             _log.warning(
                 "edit inline validation errors: key=%s pk=%s inlines=%s",
                 key,
@@ -1970,14 +1987,14 @@ class BaseAdmin:
             )
             config.update(
                 {
-                    "errors": inline_errors,
+                    "errors": all_errors,
                     "obj": dict_obj,
                     "inlines": await self._inlines_context(
                         request, view, parent=obj, inline_data=inline_data
                     ),
                 }
             )
-            await self._render_form_body(request, view, dict_obj, inline_errors, config)
+            await self._render_form_body(request, view, dict_obj, all_errors, config)
             return self._template_response(
                 request=request,
                 name=view.edit_template,
@@ -1985,7 +2002,7 @@ class BaseAdmin:
                 status_code=HTTP_422,
             )
         try:
-            await view.validate_fields(request, dict_obj)
+            await self._validate_parsed_fields(request, view, dict_obj, parse_errors)
             await self._pre_authorize_inlines(request, view, obj, inline_data)
             await self._process_file_fields(request, view, dict_obj, obj=obj)
             obj = await view.edit(request, pk, dict_obj)
@@ -2056,13 +2073,36 @@ class BaseAdmin:
         request: Request,
         form_data: FormData,
         view: BaseModelView,
-    ) -> dict[str, Any]:
-        data = {}
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        data: dict[str, Any] = {}
+        errors: dict[str, Any] = {}
         for field in view.get_fields_list(request):
             if field.read_only:
                 continue
-            data[field.name] = await field.parse_input(request, form_data)
-        return data
+            try:
+                data[field.name] = await field.parse_input(request, form_data)
+            except ValueError as exc:
+                data[field.name] = None
+                errors[field.name] = field_error_payload(exc)
+        return data, errors
+
+    @staticmethod
+    async def _validate_parsed_fields(
+        request: Request,
+        view: BaseModelView,
+        data: dict[str, Any],
+        parse_errors: dict[str, Any],
+        exclude: Collection[str] = (),
+    ) -> None:
+        errors: dict[str | int, Any] = dict(parse_errors)
+        try:
+            await view.validate_fields(
+                request, data, exclude=(*exclude, *parse_errors.keys())
+            )
+        except FormValidationError as exc:
+            errors.update(exc.errors)
+        if errors:
+            raise FormValidationError(errors)
 
     async def _create_default_obj(
         self,
@@ -2143,7 +2183,7 @@ class BaseAdmin:
                     field._propagate_id()
                 data[field.name] = await field.parse_input(request, form_data)
             except Exception as exc:
-                field_err[field.name] = str(exc)
+                field_err[field.name] = field_error_payload(exc)
             finally:
                 field.id = original_id
                 if isinstance(field, CollectionField):

@@ -30,6 +30,7 @@ from starlette_admin import (
     FileField,
     HasMany,
     IntegerField,
+    JSONField,
     ListField,
     StringField,
     TextAreaField,
@@ -362,6 +363,31 @@ class TestInlineEditPost:
         )
         assert response.status_code == 403
         assert PostView._get(1).content == "body"
+
+    def test_post_malformed_json_field_returns_422(self):
+        class MetaPost(TinydbBaseModel):
+            meta: dict | None = None
+
+        class MetaPostView(TinydbModelView):
+            key = "inline-json-post"
+            fields = [IntegerField("id"), JSONField("meta")]
+            inline_editable_fields = ["meta"]
+
+        MetaPostView._db.truncate()
+        MetaPostView._db.insert(MetaPost(meta={"a": 1}).to_tinydb_doc())
+        app = Starlette()
+        admin = BaseAdmin()
+        admin.add_view(MetaPostView(MetaPost))
+        admin.mount_to(app)
+        client = CsrfTestClient(app, base_url="http://testserver")
+
+        response = client.post(
+            "/admin/_api/inline-json-post/inline-edit?pk=1&field=meta",
+            data={"meta": "{bad"},
+        )
+        assert response.status_code == 422
+        assert "Invalid JSON value" in response.text
+        assert MetaPostView._get(1).meta == {"a": 1}
 
 
 class TestInlineEditRow:

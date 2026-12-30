@@ -69,7 +69,7 @@ The rest of this page covers what to override when a field needs more than a tem
     For a one-off change to a single field, you rarely need a subclass. Pass the [`getter`, `formatter`, and `parser` hooks](../user-guide/fields.md#computing-formatting-and-parsing-values) as constructor arguments instead, to handle reading, display formatting, and input parsing.
     **When to subclass:** only when you need the same logic in more than one view, or when you need to change the templates.
 
-`parse_form_data` receives the raw `FormData` (from `starlette.datastructures`) from the request and returns the data that `view.create()` or `view.edit()` should receive for this field. The default implementation reads `form_data.get(self.id)` and returns it unchanged. Most fields only need to add type coercion:
+`parse_form_data` receives the raw `FormData` (from `starlette.datastructures`) from the request and returns the data that `view.create()` or `view.edit()` should receive for this field. The default implementation reads `form_data.get(self.id)` and returns it unchanged. Raise `ValueError` if the submitted value cannot be parsed — the admin catches it and surfaces a field-level validation error on create, edit, inline edit, and import. Most fields only need to add type coercion:
 
 ```python
 async def parse_form_data(self, request: Request, form_data: FormData) -> bool:

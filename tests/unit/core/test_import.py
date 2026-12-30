@@ -275,8 +275,9 @@ async def test_parse_import_row_fills_none_for_missing_field():
     ctx = MagicMock()
     ctx.request.state.action = RequestAction.IMPORT
     row = {"Name": "Alice"}
-    data = await admin._parse_import_row(row, fields, field_by_header, ctx)
+    data, errors = await admin._parse_import_row(row, fields, field_by_header, ctx)
 
+    assert errors == {}
     assert data["name"] == "Alice"
     assert data["extra"] is None
 
@@ -298,7 +299,8 @@ async def test_parse_import_row_excluded_field_not_in_field_by_header_becomes_no
     ctx = MagicMock()
     ctx.request.state.action = RequestAction.IMPORT
     row = {"Id": "999", "Name": "Alice"}
-    data = await admin._parse_import_row(row, fields, field_by_header, ctx)
+    data, errors = await admin._parse_import_row(row, fields, field_by_header, ctx)
 
+    assert errors == {}
     assert data["name"] == "Alice"
     assert data["id"] is None

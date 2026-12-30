@@ -663,10 +663,22 @@ class TestViews:
         assert MyModelView._get(1) == MyModel(
             id=1, score=5.6, gender="female", json_field={"new_key": "new_value"}
         )
-        # Test None for float and invalid json
+        # Invalid JSON surfaces a 422 validation error without wiping stored data
         response = client.post(
             "/admin/my-model/edit?pk=1",
             data={"score": "", "gender": "male", "json_field": "}"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 422
+        assert "Invalid JSON value" in response.text
+        assert MyModelView._get(1) == MyModel(
+            id=1, score=5.6, gender="female", json_field={"new_key": "new_value"}
+        )
+
+        # Empty string clears optional float and JSON fields to None
+        response = client.post(
+            "/admin/my-model/edit?pk=1",
+            data={"score": "", "gender": "male", "json_field": ""},
             follow_redirects=False,
         )
         assert response.status_code == 303
