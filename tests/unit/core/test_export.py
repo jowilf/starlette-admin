@@ -756,11 +756,11 @@ async def test_fetch_url_files_no_size_limit(exporter):
     assert fetched == {"assets/url/abc_unlimited.bin": b"unlimited content"}
 
 
-# ── TablibExporter non-native cell values (tablib stringifies via str()) ───────
+# ── TablibExporter non-native cell values ──────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_excel_generate_list_value_becomes_str():
+async def test_excel_generate_list_value_becomes_json():
     exporter = TablibExporter("xlsx")
     fields = [_plain_field("tags", "Tags")]
     rows = [{"tags": ["a", "b", "c"]}]
@@ -768,7 +768,7 @@ async def test_excel_generate_list_value_becomes_str():
     wb = openpyxl.load_workbook(io.BytesIO(result))
     ws = wb.active
     data = list(ws.iter_rows(values_only=True))
-    assert data[1][0] == str(["a", "b", "c"])
+    assert data[1][0] == '["a", "b", "c"]'
 
 
 @pytest.mark.asyncio
@@ -836,7 +836,7 @@ def test_zip_path_for_url_file_rejects_dotdot_filename(exporter):
 
 
 @pytest.mark.asyncio
-async def test_excel_generate_custom_object_becomes_str():
+async def test_excel_generate_dict_value_becomes_json():
     exporter = TablibExporter("xlsx")
     fields = [_plain_field("meta", "Meta")]
     rows = [{"meta": {"key": "value"}}]  # dict is not an Excel-native type
@@ -844,7 +844,7 @@ async def test_excel_generate_custom_object_becomes_str():
     wb = openpyxl.load_workbook(io.BytesIO(result))
     ws = wb.active
     data = list(ws.iter_rows(values_only=True))
-    assert data[1][0] == str({"key": "value"})
+    assert data[1][0] == '{"key": "value"}'
 
 
 # ── Scheme restriction (SSRF guard) ──────────────────────────────────────────
@@ -893,3 +893,23 @@ async def test_build_response_sanitizes_filename_in_content_disposition():
     assert '"' not in cd.split("filename=", 1)[-1] or cd.count('"') == 2
     assert "\r" not in cd
     assert "\n" not in cd
+
+
+@pytest.mark.asyncio
+async def test_tabular_exporters_serialize_dict_and_list_as_json():
+    """CSV and non-structured tablib formats emit valid JSON for dict/list
+    values (avoiding Python repr and xlwt errors), while YAML keeps native types."""
+    fields = [_plain_field("meta", "Meta"), _plain_field("items", "Items")]
+    rows = [{"meta": {"ok": True, "n": None}, "items": [1, "two"]}]
+
+    csv_rows = list(
+        csv.reader(io.StringIO((await CsvExporter().generate(fields, rows)).decode()))
+    )
+    assert json.loads(csv_rows[1][0]) == {"ok": True, "n": None}
+    assert json.loads(csv_rows[1][1]) == [1, "two"]
+
+    xls_bytes = await TablibExporter("xls").generate(fields, rows)
+    assert len(xls_bytes) > 0
+
+    yaml_text = (await TablibExporter("yaml").generate(fields, rows)).decode()
+    assert "ok: true" in yaml_text

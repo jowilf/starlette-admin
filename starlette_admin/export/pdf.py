@@ -6,6 +6,7 @@ import io
 from typing import TYPE_CHECKING, Any
 
 from starlette_admin.export.base import BaseExporter
+from starlette_admin.export.helpers import serialize_tabular_value
 
 if TYPE_CHECKING:
     from starlette_admin.fields import BaseField
@@ -71,7 +72,13 @@ class PdfExporter(BaseExporter):
         data: list[list[Paragraph]] = [
             [_cell(f.label or f.name, header_style) for f in fields],
             *[
-                [_cell(str(row.get(f.name, "") or ""), cell_style) for f in fields]
+                [
+                    _cell(
+                        str(serialize_tabular_value(row.get(f.name, "")) or ""),
+                        cell_style,
+                    )
+                    for f in fields
+                ]
                 for row in rows
             ],
         ]
