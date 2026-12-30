@@ -5,6 +5,6 @@
      data-modes="{{ field.modes | join(',') }}"></div>
 <input type="text"
        name="{{ field.id }}"
-       value="{{ (data|tojson|forceescape) if data else 'null' }}"
+       value="{{ (data|tojson|forceescape) if (data is defined and data is not none) else 'null' }}"
        hidden />
 {% include "fields/form/_error.html" %}

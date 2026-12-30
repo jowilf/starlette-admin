@@ -16,7 +16,14 @@ from urllib.parse import urlencode
 import openpyxl
 import pytest
 from starlette.applications import Starlette
-from starlette_admin import BaseAdmin, FileField, FloatField, IntegerField, StringField
+from starlette_admin import (
+    BaseAdmin,
+    FileField,
+    FloatField,
+    IntegerField,
+    JSONField,
+    StringField,
+)
 from starlette_admin.export import (
     CsvExporter,
     JsonExporter,
@@ -684,6 +691,49 @@ class TestImportHappyPath:
         assert data["has_errors"]
         assert len(data["errors"]) == 1
         assert data["errors"][0]["row"] == 1
+        assert data["errors"][0]["field"] == "price"
+
+    def test_import_malformed_json_field_surfaces_field_error(self):
+        class Doc(TinydbBaseModel):
+            title: str = ""
+            note: str = ""
+            meta: dict | None = None
+
+        class DocView(TinydbModelView):
+            key = "doc"
+            fields = [
+                IntegerField("id"),
+                StringField("title", required=True),
+                StringField("note"),
+                JSONField("meta"),
+            ]
+            importers = [CsvImporter()]
+
+            def can_import(self, request):
+                return True
+
+        DocView._db.truncate()
+        app = Starlette()
+        admin = BaseAdmin()
+        admin.add_view(DocView(Doc))
+        admin.mount_to(app)
+        client = CsrfTestClient(app, raise_server_exceptions=True)
+
+        upload = _csv_upload(
+            [["Title", "Note", "Meta"], ["", "kept", "{'not': 'valid json'}"]]
+        )
+        r = client.post(
+            "/admin/_api/doc/import?preview=1",
+            data={"format": "csv"},
+            files={"file": upload},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["has_errors"]
+        errors_by_field = {e["field"]: e["message"] for e in body["errors"]}
+        assert "Invalid JSON value" in errors_by_field["meta"]
+        assert "title" in errors_by_field
+        assert body["sample"][0]["cells"]["note"] == "kept"
 
     def test_deselecting_pk_field_lets_backend_auto_generate(self, client_with_data):
         """Omitting "id" from `fields` is the field-selection equivalent of

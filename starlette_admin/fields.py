@@ -209,6 +209,9 @@ class BaseField:
     async def parse_form_data(self, request: Request, form_data: FormData) -> Any:
         """
         Extracts the value of this field from submitted form data.
+
+        Raise ``ValueError`` to surface a field-level validation error
+        (HTTP 422 on forms, per-field ``ImportRowError`` on import).
         """
         raw = form_data.get(self.id)
         _log.debug(
@@ -1660,8 +1663,9 @@ class ArrowField(DateTimeField):
 @dataclass
 class JSONField(BaseField):
     """
-    This field renders a JSON editor and represents a Python `dict` object.
-    Erroneous input is ignored and will not be accepted.
+    This field renders a JSON editor and represents a JSON value (typically a
+    Python `dict` or `list`). Empty input resolves to `None`; malformed JSON
+    raises a validation error.
 
     You may optionally use the `validation_schema` property to provide a dictionary with
     a [JSONSchema](https://json-schema.org/) for client-side validation feedback.
@@ -1689,9 +1693,7 @@ class JSONField(BaseField):
             self.modes = ["view"] if self.read_only else ["tree", "code"]
         super().__post_init__()
 
-    async def parse_form_data(
-        self, request: Request, form_data: FormData
-    ) -> dict[str, Any] | None:
+    async def parse_form_data(self, request: Request, form_data: FormData) -> Any:
         raw = form_data.get(self.id)
         _log.debug(
             "JSONField.parse_form_data: field=%r raw_len=%s",
@@ -1700,8 +1702,12 @@ class JSONField(BaseField):
         )
         if raw is None:
             return None
+        if not isinstance(raw, str):
+            raise ValueError(_("Invalid JSON value"))
+        if raw.strip() == "":
+            return None
         try:
-            result = json.loads(raw)  # type: ignore
+            result = json.loads(raw)
             _log.debug(
                 "JSONField.parse_form_data: field=%r parsed type=%s",
                 self.name,
@@ -1710,11 +1716,13 @@ class JSONField(BaseField):
             return result
         except JSONDecodeError as exc:
             _log.warning(
-                "JSONField.parse_form_data: field=%r JSON decode error at pos %d; returning None",
+                "JSONField.parse_form_data: field=%r JSON decode error at pos %d",
                 self.name,
                 exc.pos,
             )
-            return None
+            raise ValueError(
+                _("Invalid JSON value: %(error)s") % {"error": exc.msg}
+            ) from exc
 
     def additional_css_links(self, request: Request) -> list[str]:
         if self._needs_form_assets(request):
