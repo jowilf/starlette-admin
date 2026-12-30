@@ -23,7 +23,13 @@ from starlette_admin.contrib.sqla.middleware import (
 )
 from starlette_admin.contrib.sqla.types import SessionProvider
 from starlette_admin.export import ExportConfig
-from starlette_admin.i18n import I18nConfig, TimezoneConfig
+from starlette_admin.flash import FlashMiddleware
+from starlette_admin.i18n import (
+    I18nConfig,
+    LocaleMiddleware,
+    TimezoneConfig,
+    TimezoneMiddleware,
+)
 from starlette_admin.i18n import lazy_gettext as _
 from starlette_admin.importers import ImportConfig
 from starlette_admin.logging import get_logger
@@ -81,9 +87,23 @@ class Admin(BaseAdmin):
             plugins=plugins,
             debug=debug,
         )
-        self.middlewares = [] if self.middlewares is None else list(self.middlewares)
+        # Insert after locale, timezone, and flash middlewares so post-commit
+        # callbacks (after_*_committed / on_commit) run with the request's
+        # resolved locale/timezone and can still queue flash messages, while
+        # keeping request.state.session available to user, plugin, and auth
+        # middlewares.
+        insert_at = max(
+            (
+                idx + 1
+                for idx, m in enumerate(self.middlewares)
+                if getattr(m, "cls", None)
+                in (TimezoneMiddleware, LocaleMiddleware, FlashMiddleware)
+            ),
+            default=0,
+        )
         self.middlewares.insert(
-            0, Middleware(DBSessionMiddleware, session_provider=session_provider)
+            insert_at,
+            Middleware(DBSessionMiddleware, session_provider=session_provider),
         )
         engine_type = "async" if is_async_session_provider(session_provider) else "sync"
         source = (

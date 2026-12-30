@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import warnings
+
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
@@ -37,8 +39,12 @@ class FlashMiddleware(BaseHTTPMiddleware):
         request.state.admin_flash_cookie = self._cookie
         request.state.admin_flash_pending = []
         request.state.admin_flash_consumed = False
+        request.state.admin_flash_finalized = False
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        finally:
+            request.state.admin_flash_finalized = True
 
         pending = getattr(request.state, "admin_flash_pending", [])
         consumed = getattr(request.state, "admin_flash_consumed", False)
@@ -70,6 +76,10 @@ def flash(request: Request, message: str, category: str = "info") -> None:
     Raises:
         RuntimeError: If FlashMiddleware has not been installed.
         ValueError: If ``category`` is not one of the allowed values.
+
+    Warns:
+        RuntimeWarning: If called after ``FlashMiddleware`` has already
+            finalized the response (the message is ignored).
     """
     if not isinstance(message, str) or not message:
         raise ValueError("Flash message must be a non-empty string.")
@@ -84,6 +94,19 @@ def flash(request: Request, message: str, category: str = "info") -> None:
             "FlashMiddleware is required to use flash(). "
             "It is added automatically by BaseAdmin."
         )
+    if getattr(request.state, "admin_flash_finalized", False) is True:
+        warnings.warn(
+            "flash() was called after FlashMiddleware already finalized the "
+            "response; the message will be ignored.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        _log.warning(
+            "flash() called after response was finalized; ignoring [%s] %s",
+            category,
+            message,
+        )
+        return
     pending.append({"message": message, "category": category})
     _log.debug("[%s] %s", category, message)
 

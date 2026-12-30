@@ -91,7 +91,7 @@ The session middleware invokes `session_maker()` to generate a new session for e
 from starlette_admin.contrib.sqla import Admin, ModelView
 ```
 
-`sqla.Admin` accepts the same arguments as `starlette_admin.BaseAdmin` alongside one required positional argument: `session_provider`. This provider can be an `Engine`, `AsyncEngine`, `sessionmaker`, or `async_sessionmaker`. During initialization, the administration panel configures a session middleware bound to your chosen provider and inserts it at the front of the middleware stack. This mechanism guarantees that `request.state.session` is populated automatically on every request before your view code executes.
+`sqla.Admin` accepts the same arguments as `starlette_admin.BaseAdmin` alongside one required positional argument: `session_provider`. This provider can be an `Engine`, `AsyncEngine`, `sessionmaker`, or `async_sessionmaker`. During initialization, the administration panel configures a session middleware bound to your chosen provider and inserts it right after the timezone, locale, and flash middlewares (before any user, plugin, CSRF, or authentication middlewares). This guarantees that `request.state.session` is populated automatically before your middleware and view code executes, while post-commit hooks (`after_*_committed` and `on_commit`) still retain the resolved locale/timezone and can queue flash messages.
 
 `sqla.ModelView` requires a SQLAlchemy model. At initialization, it inspects the model to automatically detect fields, manage primary keys, and configure the filter registry directly from the metadata.
 

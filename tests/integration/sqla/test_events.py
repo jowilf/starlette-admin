@@ -20,7 +20,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 from sqlalchemy.pool import StaticPool
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.sessions import SessionMiddleware
 from starlette_admin.contrib.sqla import Admin
+from starlette_admin.contrib.sqla.middleware import DBSessionMiddleware
 from starlette_admin.contrib.sqla.view import ModelView
 from starlette_admin.events import (
     AdminEvent,
@@ -33,6 +36,14 @@ from starlette_admin.events import (
     EventContext,
 )
 from starlette_admin.exceptions import FormValidationError
+from starlette_admin.flash import FlashMiddleware, flash
+from starlette_admin.i18n import (
+    I18nConfig,
+    LocaleMiddleware,
+    TimezoneMiddleware,
+    get_locale,
+    get_timezone,
+)
 
 from tests.utils import csrf_async_client
 
@@ -629,3 +640,62 @@ async def test_view_bus_handler_fires_directly(
     )
 
     assert fired == ["Direct bus"]
+
+
+async def test_committed_hooks_preserve_flash_locale_and_timezone(
+    engine: Engine | AsyncEngine,
+):
+    """FlashMiddleware, LocaleMiddleware, and TimezoneMiddleware wrap DBSessionMiddleware
+    so committed hooks keep the resolved locale/timezone and can queue flash messages."""
+    adm = Admin(
+        engine,
+        secret_key="test-secret",
+        i18n_config=I18nConfig(default_locale="en"),
+        middlewares=[Middleware(SessionMiddleware, secret_key="test-secret")],
+    )
+    adm.add_view(PostView(Post))
+
+    mw_classes = [getattr(m, "cls", None) for m in adm.middlewares]
+    db_idx = mw_classes.index(DBSessionMiddleware)
+    assert mw_classes.index(TimezoneMiddleware) < db_idx
+    assert mw_classes.index(LocaleMiddleware) < db_idx
+    assert mw_classes.index(FlashMiddleware) < db_idx
+    assert db_idx < mw_classes.index(SessionMiddleware)
+
+    # Caller-supplied FlashMiddleware must also stay outside DBSessionMiddleware.
+    custom_adm = Admin(
+        engine,
+        secret_key="test-secret",
+        middlewares=[Middleware(FlashMiddleware, secret_key="test-secret")],
+    )
+    custom_classes = [getattr(m, "cls", None) for m in custom_adm.middlewares]
+    assert custom_classes.index(FlashMiddleware) < custom_classes.index(
+        DBSessionMiddleware
+    )
+
+    observed: dict[str, str] = {}
+
+    def on_committed(ctx: EventContext) -> None:
+        observed["locale"] = get_locale()
+        observed["timezone"] = get_timezone()
+        flash(ctx.request, "Committed notice", "warning")
+
+    adm.events.on(AdminEvent.AFTER_CREATE_COMMITTED, on_committed)
+
+    application = Starlette()
+    adm.mount_to(application)
+
+    async with csrf_async_client(application) as c:
+        c.cookies.set("language", "fr")
+        c.cookies.set("timezone", "Asia/Tehran")
+        resp = await c.post(
+            "/admin/post/create",
+            data={"title": "With Flash"},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert observed == {"locale": "fr", "timezone": "Asia/Tehran"}
+
+        follow = await c.get(resp.headers["location"])
+        assert follow.status_code == 200
+        assert "Committed notice" in follow.text
