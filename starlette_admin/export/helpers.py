@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from starlette.requests import Request
 from starlette_admin.exceptions import ExportError
+from starlette_admin.helpers import json_dumps
 
 if TYPE_CHECKING:
     from starlette_admin.export.base import ExportConfig
@@ -104,4 +105,16 @@ def escape_formula(value: str) -> str:
         return "'" + value
     if value.lstrip(_LEADING_WHITESPACE)[:1] in _FORMULA_TRIGGER_CHARS:
         return "'" + value
+    return value
+
+
+def serialize_tabular_value(value: Any) -> Any:
+    """Serialize ``dict`` and ``list`` cell values as JSON for flat/tabular exports.
+
+    Prevents tabular exporters (CSV, TSV, Excel, HTML, etc.) from emitting
+    Python ``repr()`` strings or crashing backends such as ``xlwt`` (``.xls``)
+    on non-scalar values.
+    """
+    if isinstance(value, (dict, list)):
+        return json_dumps(value, ensure_ascii=False)
     return value

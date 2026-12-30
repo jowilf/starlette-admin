@@ -7,7 +7,7 @@ import io
 from typing import TYPE_CHECKING, Any
 
 from starlette_admin.export.base import BaseExporter
-from starlette_admin.export.helpers import escape_formula
+from starlette_admin.export.helpers import escape_formula, serialize_tabular_value
 
 if TYPE_CHECKING:
     from starlette_admin.fields import BaseField
@@ -41,7 +41,7 @@ class CsvExporter(BaseExporter):
         writer = csv.writer(output, **self.fmtparams)
         writer.writerow([f.label or f.name for f in fields])
         for row in rows:
-            values = [row.get(f.name, "") for f in fields]
+            values = [serialize_tabular_value(row.get(f.name, "")) for f in fields]
             if self.escape_formulas:
                 values = [
                     escape_formula(v) if isinstance(v, str) else v for v in values

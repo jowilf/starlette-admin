@@ -16,7 +16,15 @@ from urllib.parse import urlencode
 import openpyxl
 import pytest
 from starlette.applications import Starlette
-from starlette_admin import BaseAdmin, FileField, FloatField, IntegerField, StringField
+from starlette_admin import (
+    BaseAdmin,
+    FileField,
+    FloatField,
+    IntegerField,
+    JSONField,
+    StringField,
+    TagsField,
+)
 from starlette_admin.export import (
     CsvExporter,
     JsonExporter,
@@ -1252,3 +1260,65 @@ class TestExcludeFieldsFromImport:
         record = ExcludeImportFieldsView._get(pk)
         assert record.name == "GoodItem"
         assert record.sku == "G-001"
+
+
+def test_json_field_and_tags_export_and_roundtrip():
+    """export_action propagates request.state.export_type so JSON export keeps
+    native lists/dicts, while CSV and XLSX emit valid JSON that round-trips
+    through import without losing JSONField values."""
+
+    class Record(TinydbBaseModel):
+        tags: list[str] = []
+        meta: dict | list | None = None
+
+    class RecordView(TinydbModelView):
+        key = "record"
+        fields = [IntegerField("id"), TagsField("tags"), JSONField("meta")]
+        exporters = [CsvExporter(), TablibExporter("xlsx"), JsonExporter()]
+        importers = [CsvImporter(), TablibImporter("xlsx"), JsonImporter()]
+
+        def can_import(self, request):
+            return True
+
+    RecordView._db.truncate()
+    payload = {"enabled": True, "note": None, "nested": [1, "two"]}
+    list_payload = [1, "two", {"three": 3}]
+    RecordView._db.insert(Record(tags=["a", "b"], meta=payload).to_tinydb_doc())
+    RecordView._db.insert(Record(tags=["c"], meta=list_payload).to_tinydb_doc())
+
+    app = Starlette()
+    admin = BaseAdmin()
+    admin.add_view(RecordView(Record))
+    admin.mount_to(app)
+    client = CsrfTestClient(app, raise_server_exceptions=True)
+
+    # JSON export preserves native list (TagsField) and dict/list (JSONField).
+    r_json = _export(client, "record", fmt="json")
+    assert r_json.status_code == 200
+    assert r_json.json()[0]["Tags"] == ["a", "b"]
+    assert r_json.json()[0]["Meta"] == payload
+    assert r_json.json()[1]["Meta"] == list_payload
+
+    # CSV, XLSX, and JSON exports round-trip both dict and list JSONField values cleanly.
+    for fmt, filename, content_type in (
+        ("csv", "records.csv", "text/csv"),
+        (
+            "xlsx",
+            "records.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        ("json", "records.json", "application/json"),
+    ):
+        r_exp = _export(client, "record", fmt=fmt)
+        assert r_exp.status_code == 200
+        RecordView._db.truncate()
+        r_imp = client.post(
+            "/admin/_api/record/import",
+            data={"format": fmt, "fields": ["tags", "meta"]},
+            files={"file": _file_tuple(filename, r_exp.content, content_type)},
+        )
+        assert r_imp.status_code == 200
+        assert not r_imp.json()["has_errors"]
+        records = [RecordView._get(pk) for pk in RecordView._all_pks()]
+        assert [r.tags for r in records] == [["a", "b"], ["c"]]
+        assert [r.meta for r in records] == [payload, list_payload]

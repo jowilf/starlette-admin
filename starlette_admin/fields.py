@@ -23,6 +23,7 @@ from starlette_admin.helpers import (
     html_params,
     is_empty_file,
     is_empty_value,
+    json_dumps,
     maybe_async,
     not_none,
     safe_url,
@@ -1715,6 +1716,32 @@ class JSONField(BaseField):
                 exc.pos,
             )
             return None
+
+    async def serialize_value(self, request: Request, value: Any) -> Any:
+        action = request.state.action
+        _log.debug(
+            "JSONField.serialize_value: field=%r action=%s value_type=%s",
+            self.name,
+            action,
+            type(value).__name__,
+        )
+        if action == RequestAction.EXPORT:
+            export_ext = getattr(
+                getattr(request.state, "export_type", None), "extension", None
+            )
+            if export_ext in ("json", "yaml"):
+                return value
+            return json_dumps(value, ensure_ascii=False)
+        return value
+
+    async def parse_import_value(self, request: Request, value: Any) -> Any:
+        """Preserve top-level JSON arrays from structured imports (JSON/YAML)
+        as a single JSON string instead of splitting into multi-entry FormData.
+        """
+        if isinstance(value, list):
+            form_data = FormData([(self.id, json_dumps(value))])
+            return await self.parse_form_data(request, form_data)
+        return await super().parse_import_value(request, value)
 
     def additional_css_links(self, request: Request) -> list[str]:
         if self._needs_form_assets(request):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from starlette_admin.export.base import BaseExporter
-from starlette_admin.export.helpers import escape_formula
+from starlette_admin.export.helpers import escape_formula, serialize_tabular_value
 
 if TYPE_CHECKING:
     from starlette_admin.fields import BaseField
@@ -14,6 +14,9 @@ if TYPE_CHECKING:
 # =/+/-/@ is interpreted as a formula. yaml/json/html/latex/dbf are not, so
 # escaping there would corrupt the data instead of protecting it.
 _SPREADSHEET_FORMATS = frozenset({"xlsx", "xls", "ods"})
+
+# Formats that natively represent nested dicts/lists rather than flat cells.
+_STRUCTURED_FORMATS = frozenset({"yaml", "json"})
 
 _CONTENT_TYPES = {
     "yaml": "application/x-yaml",
@@ -77,8 +80,11 @@ class TablibExporter(BaseExporter):
         should_escape_formulas = (
             self.escape_formulas and self.format in _SPREADSHEET_FORMATS
         )
+        is_structured = self.format in _STRUCTURED_FORMATS
         for row in rows:
             values = [row.get(f.name, "") for f in fields]
+            if not is_structured:
+                values = [serialize_tabular_value(v) for v in values]
             if should_escape_formulas:
                 values = [
                     escape_formula(v) if isinstance(v, str) else v for v in values

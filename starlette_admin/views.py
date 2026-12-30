@@ -1455,6 +1455,7 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
                     gettext("Unknown export format %(format)s") % {"format": fmt}
                 )
 
+            request.state.export_type = exporter
             all_fields = list(self.get_fields_list(request))
             if submitted_fields:
                 allowed = {f.name for f in all_fields if f.name in submitted_fields}

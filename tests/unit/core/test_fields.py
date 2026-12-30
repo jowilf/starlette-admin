@@ -1754,6 +1754,32 @@ async def test_json_field_parse_form_data_none():
     assert result is None
 
 
+@pytest.mark.asyncio
+async def test_json_field_serialize_value_export():
+    from starlette_admin.export import CsvExporter, JsonExporter, TablibExporter
+
+    field = JSONField("data")
+    payload = {"k": True, "n": None, "text": "café"}
+
+    # Non-export actions keep the raw Python object.
+    assert (
+        await field.serialize_value(make_request(RequestAction.LIST), payload)
+        is payload
+    )
+
+    # Structured export formats preserve native dicts/lists.
+    for exporter in (JsonExporter(), TablibExporter("yaml")):
+        req = make_request(RequestAction.EXPORT)
+        req.state.export_type = exporter
+        assert await field.serialize_value(req, payload) is payload
+
+    # Flat/tabular export formats emit valid UTF-8 JSON instead of Python repr.
+    req = make_request(RequestAction.EXPORT)
+    req.state.export_type = CsvExporter()
+    serialized = await field.serialize_value(req, payload)
+    assert serialized == '{"k": true, "n": null, "text": "café"}'
+
+
 # ── CollectionField serialize_value ────────────────────────────────────────────
 
 
