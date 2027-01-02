@@ -78,6 +78,25 @@ def test_default_locale(locale, expected_text):
     assert expected_text in response.text
 
 
+@pytest.mark.parametrize(
+    "locale", [locale for locale in SUPPORTED_LOCALES if locale != "en"]
+)
+def test_flatpickr_translation(locale):
+    """Date and time fields load a flatpickr translation that exists and is
+    registered under the name of the locale."""
+    admin = BaseAdmin(i18n_config=I18nConfig(default_locale=locale))
+    app = Starlette()
+    admin.add_view(PostView(Post))
+    admin.mount_to(app)
+    client = TestClient(app)
+    response = client.get("/admin/post/create")
+    assert f'data-locale="{locale}"' in response.text
+    assert f"/i18n/flatpickr/{locale}.js" in response.text
+    script = client.get(f"/admin/static/i18n/flatpickr/{locale}.js")
+    assert script.status_code == 200
+    assert f"l10ns.{locale}=" in script.text
+
+
 def test_extract_locale_from_cookies():
     admin = BaseAdmin(i18n_config=I18nConfig(default_locale="en"))
     app = Starlette()
