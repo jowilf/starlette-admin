@@ -551,3 +551,58 @@ def test_sort_unknown_field_still_falls_back():
 
     response = c.get("/admin/article/list", params={"sort": "nonexistent_xyz__asc"})
     assert response.status_code == 200
+
+
+def test_excluded_default_sort_applies_internally_but_is_not_emitted():
+    """A hidden default sort still orders rows, but is not echoed into
+    forms or URLs, so follow-up requests without ``?sort=`` succeed."""
+
+    class HiddenPkArticleView(ArticleView):
+        exclude_fields_from_list = ["id"]
+        fields_default_sort = [("id", True)]
+
+    admin = BaseAdmin()
+    app = Starlette()
+    admin.add_view(HiddenPkArticleView(Article))
+    admin.mount_to(app)
+    c = TestClient(app)
+
+    response = c.get("/admin/article/list")
+    assert response.status_code == 200
+    positions = [response.text.index(f">Article {i}<") for i in (5, 4, 3, 2, 1)]
+    assert positions == sorted(positions)
+    assert "id__desc" not in response.text
+
+    for params in (
+        {"q": "Article"},
+        {"page": "1"},
+        {"filter": "title__contains=Article"},
+    ):
+        assert c.get("/admin/article/list", params=params).status_code == 200
+
+    # An explicitly crafted hidden sort is still rejected...
+    assert c.get("/admin/article/list", params={"sort": "id__desc"}).status_code == 400
+    # ...while an explicit visible sort works and replaces the default.
+    visible = c.get("/admin/article/list", params={"sort": "title__asc"})
+    assert visible.status_code == 200
+    positions = [visible.text.index(f">Article {i}<") for i in (1, 2, 3, 4, 5)]
+    assert positions == sorted(positions)
+
+
+def test_visible_default_sort_is_still_emitted():
+    """Accessible default sorts keep being echoed into forms and URLs."""
+
+    class VisibleDefaultArticleView(ArticleView):
+        fields_default_sort = [("title", True)]
+
+    admin = BaseAdmin()
+    app = Starlette()
+    admin.add_view(VisibleDefaultArticleView(Article))
+    admin.mount_to(app)
+    c = TestClient(app)
+
+    response = c.get("/admin/article/list")
+    assert response.status_code == 200
+    assert 'value="title__desc"' in response.text
+    positions = [response.text.index(f">Article {i}<") for i in (5, 4, 3, 2, 1)]
+    assert positions == sorted(positions)

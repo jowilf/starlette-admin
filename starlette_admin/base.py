@@ -1,6 +1,7 @@
 import importlib.resources
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
@@ -1740,6 +1741,15 @@ class BaseAdmin:
             list_params.filters,
         )
         filter_logic, filter_chips = view._active_filter_chips(request, list_params)
+        # Only sorts the user could have requested explicitly (accessible in
+        # the LIST action) may be echoed into templates and URLs. The effective
+        # sorts above, which may include a hidden default sort, stay internal
+        # to ordering: follow-up requests without a sort param re-derive them.
+        accessible_sortable = view._accessible_sortable(request)
+        template_list_params = replace(
+            list_params,
+            sorts=[s for s in list_params.sorts if s[0] in accessible_sortable],
+        )
         return self._template_response(
             request=request,
             name=view.list_template,
@@ -1750,7 +1760,7 @@ class BaseAdmin:
                 "row_actions": row_actions,
                 "fields": display_fields,
                 "all_fields": all_fields,
-                "list_params": list_params,
+                "list_params": template_list_params,
                 "filter_logic": filter_logic,
                 "filter_chips": filter_chips,
                 "filter_builder_fields": view._filter_builder_fields(request),

@@ -498,3 +498,22 @@ async def test_select2_result_prefers_admin_select2_repr_over_str():
     request = MagicMock()
     result = await view.select2_result(obj, request)
     assert result == "<b>Hello</b>"
+
+
+def test_parse_list_params_keeps_excluded_default_sort_internally():
+    """The parser still reports a hidden default sort in ``ListParams`` (used
+    for ordering); keeping it out of rendered URLs is the template layer's job.
+    An explicitly crafted hidden sort, however, is still rejected."""
+
+    class _ExcludedPkView(_SortableView):
+        fields_default_sort = [("id", True)]
+        exclude_fields_from_list = ["id"]
+
+    view = _ExcludedPkView(_SortableModel)
+    params = view._parse_list_params(_list_request({"q": "abc"}))
+    assert params.q == "abc"
+    assert params.sorts == [("id", "desc")]
+
+    with pytest.raises(HTTPException) as exc_info:
+        view._parse_list_params(_list_request({"sort": "id__asc"}))
+    assert exc_info.value.status_code == 400
