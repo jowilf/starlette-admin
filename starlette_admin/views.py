@@ -2554,6 +2554,14 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
                 )
         return sorts
 
+    def _accessible_sortable(self, request: Request) -> set[str]:
+        """Orderable field names accessible under the request's current action."""
+        return {
+            f.name
+            for f in self.get_fields_list(request, include_nested=True)
+            if f.orderable
+        }
+
     def _parse_list_params(
         self, request: Request, query_params: "QueryParams | None" = None
     ) -> ListParams:
@@ -2596,11 +2604,7 @@ class BaseModelView(BaseView, Generic[FieldReferenceT]):
         except (KeyError, ValueError):
             page_size = self.page_size
 
-        accessible_sortable = {
-            f.name
-            for f in self.get_fields_list(request, include_nested=True)
-            if f.orderable
-        }
+        accessible_sortable = self._accessible_sortable(request)
         sorts = self._parse_sorts(query_params.getlist("sort"), accessible_sortable)
         if not sorts:
             default_sorts: list[tuple[str, Literal["asc", "desc"]]] = [
